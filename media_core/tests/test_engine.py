@@ -88,6 +88,9 @@ class DownloadEndToEndTests(unittest.TestCase):
                 server.server_close()
             self.assertTrue(path.exists())
             self.assertGreater(path.stat().st_size, 0)
+            # The MPEG-TS -> MP4 fix-up writes the title too, so no second full copy is made.
+            probe = subprocess.run([ffmpeg, "-hide_banner", "-i", str(path)], capture_output=True, text=True)
+            self.assertRegex(probe.stderr, r"(?m)^\s+title\s+: e2e$")
 
 
     def test_split_hls_keeps_the_declared_audio_group_and_start_offset(self):

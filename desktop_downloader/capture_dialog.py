@@ -87,6 +87,7 @@ class CaptureDialog(tk.Toplevel):
         host: str = "",
         ext_saved: bool = False,
         site_saved: bool = False,
+        show_done: bool = True,
     ) -> None:
         super().__init__(master)
         self.withdraw()
@@ -110,6 +111,8 @@ class CaptureDialog(tk.Toplevel):
         # Ticked when this file type / site already saves into the folder shown here.
         self.remember_ext = tk.BooleanVar(self, value=bool(ext_saved))
         self.remember_site = tk.BooleanVar(self, value=bool(site_saved))
+        # Cleared for a site: when its download finishes the window just closes.
+        self.show_done = tk.BooleanVar(self, value=bool(show_done))
         self.name_var = tk.StringVar(self, value=name)
         self.folder_var = tk.StringVar(self, value=folder)
         self._source = source
@@ -195,6 +198,9 @@ class CaptureDialog(tk.Toplevel):
         if self._host:
             ttk.Checkbutton(body, text=f"Always save downloads from {self._host} in this folder",
                             variable=self.remember_site).grid(row=row, column=1, columnspan=2, sticky="w")
+            row += 1
+            ttk.Checkbutton(body, text=f"Show the \"Download complete\" window for {self._host}",
+                            variable=self.show_done).grid(row=row, column=1, columnspan=2, sticky="w")
         self._set_buttons([
             ("Download", lambda: self._begin(False), True),
             ("Later", lambda: self._begin(True), False),
@@ -203,6 +209,19 @@ class CaptureDialog(tk.Toplevel):
         self.status.configure(text="")
         entry.focus_set()
         entry.select_range(0, tk.END)
+
+    def suggest_name(self, guessed: str, real: str, size_bytes: int = 0) -> None:
+        """The server's own file name arrived: use it unless the user already typed another."""
+        if self._closed or self._mode != "prompt":
+            return
+        try:
+            if real and self.name_var.get() == guessed:
+                self.name_var.set(real)
+            if size_bytes and not self._size_bytes:
+                self._size_bytes = size_bytes
+                self._build_prompt()
+        except tk.TclError:
+            pass
 
     def _browse(self) -> None:
         start = self.folder_var.get()
@@ -232,7 +251,8 @@ class CaptureDialog(tk.Toplevel):
         try:
             request_id = self._api.start(
                 name, folder, later,
-                {"ext": bool(self.remember_ext.get()), "site": bool(self.remember_site.get())})
+                {"ext": bool(self.remember_ext.get()), "site": bool(self.remember_site.get()),
+                 "done": bool(self.show_done.get())})
         except Exception as exc:  # noqa: BLE001
             self.status.configure(text=f"Could not start: {exc}"[:90])
             return
@@ -364,6 +384,11 @@ class CaptureDialog(tk.Toplevel):
         if status == "completed":
             self._path = str(snap.get("result_path") or "")
             self.bar.configure(value=100)
+            if not self.show_done.get():
+                # This site's finished downloads are not shown: the file is in the list.
+                self._mode = "ended"
+                self._on_close()
+                return
             size = ""
             try:
                 size = dl.format_size(os.path.getsize(self._path))

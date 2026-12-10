@@ -114,3 +114,34 @@ def resolve_target(
         if label:
             folder = default_dir / label
     return folder, quality
+
+
+# ----------------------------------------------------------------- quiet "Download complete"
+def parse_sites(text: str) -> list[str]:
+    """Websites typed as ``a.com, b.com`` (or one per line), cleaned and without repeats."""
+    sites: list[str] = []
+    for part in re.split(r"[,;\s]+", str(text or "")):
+        host = re.sub(r"^https?://", "", part.strip().lower()).split("/")[0].removeprefix("www.")
+        if host and host not in sites:
+            sites.append(host)
+    return sites
+
+
+def site_listed(host: str, text: str) -> bool:
+    """True when ``host`` (or a site it is part of, e.g. m.youtube.com in youtube.com) is listed."""
+    host = str(host or "").lower().split(":")[0].removeprefix("www.")
+    if not host:
+        return False
+    return any(host == site or host.endswith("." + site) for site in parse_sites(text))
+
+
+def set_site(text: str, host: str, listed: bool) -> str:
+    """The list with ``host`` added (``listed``) or removed, as ``a.com, b.com``."""
+    host = str(host or "").lower().split(":")[0].removeprefix("www.")
+    sites = parse_sites(text)
+    if listed:
+        if host and not site_listed(host, text):
+            sites.append(host)
+    else:
+        sites = [s for s in sites if not (host == s or host.endswith("." + s))]
+    return ", ".join(sites)

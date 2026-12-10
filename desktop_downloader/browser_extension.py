@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-EXTENSION_VERSION = "2.9.0"
+EXTENSION_VERSION = "2.10.0"
 
 MANIFEST = {
     "manifest_version": 3,
@@ -197,7 +197,7 @@ function cleanTitle(title) {
   return text.replace(/^watch\s+/i, "").replace(/\s+online(\s+free)?$/i, "").replace(/\s+in\s+(full\s+)?hd$/i, "").slice(0, 180);
 }
 
-// payload: {url, referer, headers, title, quality, mode, pageUrl, kind, fileName, fileSize, mime}
+// payload: {url, referer, headers, title, quality, mode, pageUrl, kind, fileName, nameGuessed, fileSize, mime}
 async function sendToApp(payload) {
   const seen = new Set();
   let cookies = [];
@@ -216,6 +216,7 @@ async function sendToApp(payload) {
     pageUrl: payload.pageUrl || "",
     kind: payload.kind || "",
     fileName: payload.fileName || "",
+    nameGuessed: !!payload.nameGuessed,
     fileSize: payload.fileSize || 0,
     mime: payload.mime || "",
     cookies,
@@ -744,6 +745,22 @@ function fileNameOf(item, url) {
   try { return decodeURIComponent(new URL(url).pathname.split("/").pop() || ""); } catch (e) { return ""; }
 }
 
+// Chrome reports a new download before it has read the server's file name: wait a moment
+// for the real name ("Report 2026.pdf") instead of the link's last part ("download.php").
+async function realFileName(id, waitMs) {
+  const end = Date.now() + waitMs;
+  while (Date.now() < end) {
+    try {
+      const [found] = await api.downloads.search({id});
+      if (!found) return "";
+      const name = String(found.filename || "").split(/[\\/]/).pop();
+      if (name) return name;
+    } catch (e) { return ""; }
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+  return "";
+}
+
 function extOf(name) {
   const match = /\.([a-z0-9]{1,9})$/i.exec(String(name || ""));
   return match ? match[1].toLowerCase() : "";
@@ -775,8 +792,14 @@ async function captureDownload(item) {
   if (!(await findPort()) || !appCapture) return;
   capturedIds.add(item.id);
   try { await api.downloads.pause(item.id); } catch (e) {}
-  const result = await sendToApp({url, referer: pageUrl, pageUrl, kind: "file", fileName: name, fileSize: size,
-                                  mime: item.mime || "", title: name.replace(/\.[a-z0-9]{1,9}$/i, "")});
+  let fileName = name;
+  let nameGuessed = !String(item.filename || "");
+  if (nameGuessed) {
+    const real = await realFileName(item.id, 1500);
+    if (real) { fileName = real; nameGuessed = false; }
+  }
+  const result = await sendToApp({url, referer: pageUrl, pageUrl, kind: "file", fileName, fileSize: size, nameGuessed,
+                                  mime: item.mime || "", title: fileName.replace(/\.[a-z0-9]{1,9}$/i, "")});
   if (result.ok) {
     try { await api.downloads.cancel(item.id); } catch (e) {}
     try { await api.downloads.erase({id: item.id}); } catch (e) {}

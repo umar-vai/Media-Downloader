@@ -48,7 +48,7 @@ from shared_engine import Cancelled as SharedCancelled, analyze_url as shared_an
 from media_core.engine import is_placeholder_title
 from batch_download import parse_batch_urls_detailed
 from command_palette import CommandPalette
-from download_rules import available_folder, missing_drive, parse_rules, resolve_target
+from download_rules import available_folder, missing_drive, parse_rules, resolve_target, set_site, site_listed
 from extension_server import ExtensionServer, purge_old_cookie_files, write_cookie_file
 from failure_dialog import FailureDialog
 from hotkey import GlobalHotkey, MOD_ALT, MOD_CONTROL
@@ -268,6 +268,7 @@ def default_settings() -> dict[str, Any]:
         "subtitles": "Off",
         "subtitle_langs": "en",
         "folder_rules": "",
+        "quiet_done_sites": "",
         "cookies_file": "",
         "cookies_browser": "None",
         "clipboard_hotkey": True,
@@ -306,6 +307,7 @@ def normalize_settings(payload: dict[str, Any] | None) -> dict[str, Any]:
     settings["cookies_browser"] = browser if browser in {"None", "Firefox", "Chrome", "Edge", "Brave"} else "None"
     for key in ("folder_rules", "cookies_file", "extension_token"):
         settings[key] = str(settings.get(key) or "")
+    settings["quiet_done_sites"] = set_site(str(settings.get("quiet_done_sites") or ""), "", False)
 
     audio_quality = str(settings.get("audio_quality") or "192")
     settings["audio_quality"] = audio_quality if audio_quality in {"320", "256", "192", "128"} else "192"
@@ -1322,6 +1324,12 @@ class DownloaderApp(UIMixin, tk.Tk):
                 self._put_download_event("download_name", request_id, name)
                 request_settings["history_title"] = name
                 request_settings["history_quality"] = ""
+
+            def _use_real_name(real: str) -> None:
+                # The server named the file: show and keep that name instead of the link's guess.
+                request_settings["history_title"] = real
+                self._put_download_event("download_name", request_id, real)
+
             attempt = 0
             while True:
                 attempt += 1
@@ -1341,6 +1349,8 @@ class DownloaderApp(UIMixin, tk.Tk):
                                 {"percent": float(value) * 100.0, "detail": str(detail or "")},
                             ),
                             on_metrics=lambda metrics: self._put_download_event("download_metrics", request_id, metrics),
+                            on_name=lambda real: _use_real_name(real),
+                            prefer_server_name=bool(request_settings.get("name_guessed")),
                         )
                         break
                     final_path = shared_download_from_analysis(
@@ -2367,9 +2377,14 @@ class DownloaderApp(UIMixin, tk.Tk):
         # is saved as-is instead of being read as a video page.
         direct = kind == "file" or (kind != "media" and file_download.looks_like_file(url))
         if direct:
-            name = file_download.clean_filename(str(data.get("fileName") or ""), "") or file_download.name_from_url(url)
+            given = file_download.clean_filename(str(data.get("fileName") or ""), "")
+            name = given or file_download.name_from_url(url)
             extra["direct"] = True
             extra["file_name"] = name or "download"
+            # Chrome reports a download before it has read the server's file name, so the name
+            # may only be the link's last part ("download.php", "uc", a long id...).
+            if bool(data.get("nameGuessed")) or not given or given == file_download.name_from_url(url):
+                extra["name_guessed"] = True
         if page_url.startswith(("http://", "https://")):
             extra["page_url"] = page_url
         if page_url.startswith(("http://", "https://")) and not direct:
@@ -2439,12 +2454,19 @@ class DownloaderApp(UIMixin, tk.Tk):
 
         page_url = str(extra.get("page_url") or "")
         site_url = page_url or url
+        # A name made up from the link (not the file's or the video's real one): it is replaced
+        # by the real name as soon as that is known, unless the user types their own.
+        guessed = ""
         if direct:
             name = str(extra.get("file_name") or "download")
+            if extra.get("name_guessed"):
+                guessed = name
         else:
             name = str(extra.get("title_hint") or "")
             if not name or is_placeholder_title(name):
                 name = urlsplit(site_url).path.rstrip("/").split("/")[-1] or urlsplit(site_url).netloc or "video"
+                name = " ".join(name.split())[:150]
+                guessed = name
             name = " ".join(name.split())[:150]
         try:
             folder, _quality = resolve_target(
@@ -2472,6 +2494,7 @@ class DownloaderApp(UIMixin, tk.Tk):
                     folder = Path(last)
         folder, fallback_note = available_folder(folder, DEFAULT_DOWNLOAD_DIR)
         proposed = folder
+        show_done = not site_listed(host, str(self.settings.get("quiet_done_sites") or ""))
         try:
             size = int(data.get("fileSize") or 0) if direct else 0
         except (TypeError, ValueError):
@@ -2479,11 +2502,15 @@ class DownloaderApp(UIMixin, tk.Tk):
 
         def start(final_name: str, folder_text: str, hold: bool, remember: dict[str, bool]) -> str | None:
             ex = dict(extra)
+            still_guess = bool(guessed) and final_name.strip() == guessed.strip()
             if direct:
                 cleaned = file_download.clean_filename(final_name, "")
                 ex["file_name"] = cleaned or ex.get("file_name") or "download"
-            else:
+                if not still_guess:
+                    ex.pop("name_guessed", None)   # the user's or the server's own name
+            elif not still_guess:
                 ex["custom_title"] = final_name
+            # else: the video's real title, read when the download starts, names the file
             ids: list[str] = []
             self._enqueue_batch_downloads(
                 url, options, extra=ex, target_dir_override=Path(folder_text), hold=hold, ids_out=ids)
@@ -2503,6 +2530,9 @@ class DownloaderApp(UIMixin, tk.Tk):
                 elif not missing_drive(str(saved.get(key) or "")):
                     saved.pop(key, None)   # the box was cleared: stop using a saved folder
             self.settings["capture_dirs"] = saved
+            if host and "done" in remember:
+                self.settings["quiet_done_sites"] = set_site(
+                    str(self.settings.get("quiet_done_sites") or ""), host, not remember["done"])
             save_settings(self.settings)
             return ids[0]
 
@@ -2533,10 +2563,12 @@ class DownloaderApp(UIMixin, tk.Tk):
                 is_file=direct, offset=len(self._capture_dialogs), ext=ext, host=host,
                 ext_saved=_same_folder(remembered.get(f"ext:{ext}") if ext else "", folder),
                 site_saved=_same_folder(remembered.get(f"site:{host}"), folder),
+                show_done=show_done,
             )
             form.status = fallback_note
             self._capture_dialogs.append(form)
             shell.show_form(form)
+            self._look_up_real_name(form, url, extra, guessed, size)
             return
         self._capture_dialogs = [d for d in self._capture_dialogs if _widget_alive(d)]
         dialog = CaptureDialog(
@@ -2544,10 +2576,39 @@ class DownloaderApp(UIMixin, tk.Tk):
             is_file=direct, offset=len(self._capture_dialogs), ext=ext, host=host,
             ext_saved=_same_folder(remembered.get(f"ext:{ext}") if ext else "", folder),
             site_saved=_same_folder(remembered.get(f"site:{host}"), folder),
+            show_done=show_done,
         )
         if fallback_note:
             dialog.status.configure(text=fallback_note)
         self._capture_dialogs.append(dialog)
+        self._look_up_real_name(dialog, url, extra, guessed, size)
+
+    def _look_up_real_name(self, dialog: Any, url: str, extra: dict[str, Any], guessed: str, size: int) -> None:
+        """Ask the server for the file's own name while the "New download" window is open
+        (like IDM), when the browser could only give a name made from the link."""
+        if not guessed or not extra.get("direct"):
+            return
+
+        def work() -> None:
+            try:
+                found = file_download.probe_file(
+                    url, headers=dict(extra.get("http_headers") or {}),
+                    cookiefile=str(extra.get("cookiefile") or ""), referer=str(extra.get("referer") or ""),
+                    timeout=10)
+            except Exception:  # noqa: BLE001
+                found = None
+            if not found:
+                return
+            real = str(found.get("name") or "")
+            real = real if file_download.extension_of(real) and real != guessed else ""
+            found_size = 0 if size else int(found.get("size") or 0)
+            if real or found_size:
+                try:
+                    self._run_on_ui(lambda: dialog.suggest_name(guessed, real, found_size))
+                except Exception:  # noqa: BLE001
+                    pass
+
+        threading.Thread(target=work, name="file-name-probe", daemon=True).start()
 
     def export_browser_extension(self) -> None:
         from browser_extension import export_extension
