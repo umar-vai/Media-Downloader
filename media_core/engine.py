@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import logging
+import os
 import re
 import shutil
 import threading
@@ -94,11 +95,25 @@ class _MetadataPP(yt_dlp.postprocessor.FFmpegMetadataPP):
     step already wrote the same tags (see ``_merge_metadata_args``)."""
 
     merge_tagged = False
+    # Files the HLS "MPEG-TS in MP4" fix-up already rewrote with the same tags.
+    fixed_files: set[str] = set()
 
     def run(self, info: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
-        if self.merge_tagged and info.get("requested_formats") and not info.get("chapters"):
-            return [], info
+        if not info.get("chapters"):
+            if self.merge_tagged and info.get("requested_formats"):
+                return [], info
+            if os.path.normcase(str(info.get("filepath") or "")) in self.fixed_files:
+                return [], info
         return super().run(info)
+
+
+def _file_identity(path: str) -> tuple[int, int, int] | None:
+    """Changes when a file is replaced by a rewritten copy (yt-dlp's fix-ups use os.replace)."""
+    try:
+        st = os.stat(path)
+    except (OSError, ValueError):
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
 
 
 def _merge_metadata_args(info: dict[str, Any], fallback_title: str) -> list[str]:
@@ -692,6 +707,17 @@ def _download_from_analysis(
 
     def post_hook(data: dict[str, Any]) -> None:
         _check_cancel(cancel_event)
+        if data.get("postprocessor") == "FixupM3u8" and fixup_tags:
+            # The fix-up writes the tags too (see "fixupm3u8+ffmpeg_o"); when it really rewrote
+            # the file, the metadata step can skip its own full copy of the video.
+            path = str((data.get("info_dict") or {}).get("filepath") or "")
+            if data.get("status") == "started":
+                fixup_before[path] = _file_identity(path)
+            elif data.get("status") == "finished" and path:
+                before = fixup_before.pop(path, None)
+                after = _file_identity(path)
+                if before is not None and after is not None and after != before:
+                    fixed_files.add(os.path.normcase(path))
         if data.get("status") != "started":
             return
         if data.get("postprocessor") == "Merger":
@@ -713,6 +739,7 @@ def _download_from_analysis(
                 "ExtractAudio": "Converting audio",
                 "FFmpegExtractAudio": "Converting audio",
                 "MoveFiles": "Saving file",
+                "FixupM3u8": "Finishing video file",
             }
             on_status(names.get(str(data.get("postprocessor") or ""), "Processing file"))
 
@@ -755,6 +782,9 @@ def _download_from_analysis(
     # Metadata: for a merged video the tags are written by the merge itself, which saves a
     # whole extra copy of the file. _MetadataPP still tags single files and chapter lists.
     metadata_pp: dict[str, Any] | None = None
+    fixup_tags = False
+    fixup_before: dict[str, tuple[int, int, int] | None] = {}
+    fixed_files: set[str] = set()
     for processor in list(extra_processors):
         if processor.get("key") == "FFmpegMetadata":
             metadata_pp = processor
@@ -763,6 +793,10 @@ def _download_from_analysis(
         tags = _merge_metadata_args(cached_info, str(filename or "")) if _safe_mode == 0 else []
         if tags:
             opts["postprocessor_args"]["merger+ffmpeg_o"] = [*tags, *_NO_FASTSTART]
+            # A single HLS stream is copied once into a proper MP4 ("fix-up"): write the tags in
+            # that same pass instead of copying the whole video again just for them.
+            opts["postprocessor_args"]["fixupm3u8+ffmpeg_o"] = [*tags, *_NO_FASTSTART]
+            fixup_tags = True
 
     def make_ydl(params: dict[str, Any]) -> yt_dlp.YoutubeDL:
         # Each attempt starts clean: streams left half-done (or "finished") by a failed attempt
@@ -770,6 +804,8 @@ def _download_from_analysis(
         nonlocal active_post_args, active_paths
         stream_state.clear()
         saved_files.clear()
+        fixed_files.clear()
+        fixup_before.clear()
         active_post_args = dict(opts["postprocessor_args"])
         active_paths = dict(opts["paths"])
         ydl = yt_dlp.YoutubeDL({**params, "postprocessor_args": active_post_args, "paths": active_paths})
@@ -783,6 +819,7 @@ def _download_from_analysis(
                 add_chapters=bool(metadata_pp.get("add_chapters", True)),
             )
             pp.merge_tagged = "merger+ffmpeg_o" in opts["postprocessor_args"]
+            pp.fixed_files = fixed_files
             # First, as before: metadata is written before thumbnails/subtitles are embedded.
             try:
                 ydl._pps["post_process"].insert(0, pp)

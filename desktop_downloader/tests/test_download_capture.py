@@ -259,6 +259,21 @@ class FileDownloadTests(unittest.TestCase):
                                               cancel_event=threading.Event())
         self.assertEqual(named.name, "server name.zip")
 
+    def test_guessed_name_gives_way_to_the_server_name(self) -> None:
+        # Chrome had not named the file yet, so the app only had the link's "dl.php".
+        names: list[str] = []
+        path = file_download.direct_download(url=f"{self.base}/dl.php?id=7", download_dir=self.dir,
+                                             filename="dl.php", prefer_server_name=True, on_name=names.append,
+                                             cancel_event=threading.Event())
+        self.assertEqual(path.name, "server name.zip")
+        self.assertEqual(names, ["server name.zip"])
+        # A name the user or the browser gave is kept.
+        kept = file_download.direct_download(url=f"{self.base}/dl.php?id=8", download_dir=self.dir,
+                                             filename="mine.zip", on_name=names.append,
+                                             cancel_event=threading.Event())
+        self.assertEqual(kept.name, "mine.zip")
+        self.assertEqual(names, ["server name.zip"])
+
     def test_bad_resume_offset_restarts_instead_of_appending(self) -> None:
         partial = self.dir / "setup.zip.mdpart"
         partial.write_bytes(self.DATA[:300_000])

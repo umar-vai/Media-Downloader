@@ -716,7 +716,7 @@ OPTION_DEFAULTS: dict[str, Any] = {
     "start_with_windows": False, "auto_check_updates": True, "auto_download_updates": False, "theme": "Light",
     "skip_existing": True, "organize_by_site": False, "fast_mode": True, "embed_metadata": True,
     "embed_thumbnail": False, "subtitles": "Off", "subtitle_langs": "en", "clipboard_hotkey": True,
-    "extension_enabled": True, "cookies_file": "", "cookies_browser": "None",
+    "extension_enabled": True, "cookies_file": "", "cookies_browser": "None", "quiet_done_sites": "",
 }
 
 
@@ -811,7 +811,10 @@ class OptionsForm(NativeForm):
                 self._c("auto_analyze_links", "Read a link's title and formats as soon as it is pasted"),
                 self._c("open_editor_after_download", "Open finished downloads in the media editor"),
                 self._c("clipboard_hotkey", "Global hotkeys: Ctrl+Alt+D downloads the copied link, Ctrl+Alt+M its audio"),
-                self._c("capture_dialog", "Ask where to save (with a progress window) for downloads started in the browser"))),
+                self._c("capture_dialog", "Ask where to save (with a progress window) for downloads started in the browser"),
+                pad(label("Don't show the \"Download complete\" window for these websites (comma separated):",
+                          wrap=True, wrap_width=470), top=GAP),
+                entry("quiet_done_sites", v["quiet_done_sites"], 60))),
                 top=PAD),
             pad(group("Appearance", hbox(label("Theme:"), combo("theme", ["Light", "Dark"], v["theme"], 12),
                                          pad(label("Used the next time the app starts.", "hint"), x=0), gap=GAP)), top=PAD),
@@ -1243,7 +1246,7 @@ class CaptureForm(NativeForm):
 
     def __init__(self, shell: Any, api: Any, *, name: str, folder: str, source: str, size_bytes: int = 0,
                  is_file: bool = True, offset: int = 0, ext: str = "", host: str = "", ext_saved: bool = False,
-                 site_saved: bool = False) -> None:
+                 site_saved: bool = False, show_done: bool = True) -> None:
         super().__init__(shell)
         self.api = api
         self.name = name
@@ -1256,6 +1259,8 @@ class CaptureForm(NativeForm):
         self.host = host
         self.remember_ext = bool(ext_saved)
         self.remember_site = bool(site_saved)
+        # Cleared for a site: when its download finishes the window just closes.
+        self.show_done = bool(show_done)
         self.offset = offset
         self.topmost = True
         self.mode = "prompt"
@@ -1274,6 +1279,16 @@ class CaptureForm(NativeForm):
     def window_title(self) -> str:
         return self.window
 
+    def suggest_name(self, guessed: str, real: str, size_bytes: int = 0) -> None:
+        """The server's own file name arrived: use it unless the user already typed another."""
+        if self.done or self.mode != "prompt":
+            return
+        if real and self.name == guessed:
+            self.name = real
+        if size_bytes and not self.size_bytes:
+            self.size_bytes = size_bytes
+        self.shell.publish(force=True)
+
     def body(self) -> dict[str, Any]:
         if self.mode == "prompt":
             info = " • ".join(p for p in (dl.format_size(self.size_bytes) or "Size unknown", self.source) if p)
@@ -1286,6 +1301,8 @@ class CaptureForm(NativeForm):
             if self.host:
                 rows += [None, span(check("remember_site", f"Always save downloads from {self.host} in this folder",
                                           self.remember_site), 2)]
+                rows += [None, span(check("show_done", f"Show the \"Download complete\" window for {self.host}",
+                                          self.show_done), 2)]
             return vbox(label("Download this file?", "title"),
                         pad(label(info, "hint", wrap=True, wrap_width=520), top=2, bottom=PAD),
                         grid(3, *rows, weights=[0, 1, 0], colgap=GAP, rowgap=GAP))
@@ -1347,7 +1364,8 @@ class CaptureForm(NativeForm):
                            else f"Cannot use that folder: {exc.strerror or exc}")
             return
         try:
-            request_id = self.api.start(name, folder, later, {"ext": self.remember_ext, "site": self.remember_site})
+            request_id = self.api.start(name, folder, later, {"ext": self.remember_ext, "site": self.remember_site,
+                                                                "done": self.show_done})
         except Exception as exc:  # noqa: BLE001
             self.status = f"Could not start: {exc}"[:90]
             return
@@ -1393,6 +1411,11 @@ class CaptureForm(NativeForm):
         if status == "completed":
             self.path = str(snap.get("result_path") or "")
             self.percent = 100.0
+            if not self.show_done:
+                # This site's finished downloads are not shown: the file is in the list.
+                self.mode = "ended"
+                self.close()
+                return
             try:
                 self._done_size = dl.format_size(os.path.getsize(self.path))
             except OSError:
@@ -1454,6 +1477,7 @@ class CaptureForm(NativeForm):
             self.folder = str(values.get("folder", self.folder))
             self.remember_ext = bool(values.get("remember_ext", self.remember_ext))
             self.remember_site = bool(values.get("remember_site", self.remember_site))
+            self.show_done = bool(values.get("show_done", self.show_done))
         if event == "close":
             # Closing the window never stops a download that is running: it carries on in the list.
             self.close()

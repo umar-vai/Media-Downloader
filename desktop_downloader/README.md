@@ -13,6 +13,19 @@ Downloaded files are saved to:
 
 You can change the save location from Settings.
 
+## v6.1.4
+
+- The "New download" window has a new box: Show the "Download complete" window for this website. Clear it and
+  downloads from that site still show their progress, then the window closes by itself when the file is done.
+  The list of such websites is in Options > General, where a site can be removed again.
+- Files from the browser get their real name. Chrome hands over a download before it knows the file's name, so
+  the app used to show and keep the link's last part ("download.php", "uc", a long id). It now waits a moment for
+  the real name, asks the server for it while the window is open, and the server's name is used when the file
+  is saved unless you typed your own.
+- A video whose page has no title is no longer saved under a name taken from the link: its real title is used.
+- Streamed videos (HLS / m3u8) finish about twice as fast: the file is copied into MP4 and tagged in one pass
+  instead of two.
+
 ## v6.1.3
 
 - Downloads no longer fail with "[WinError 3]" when the drive of the default download folder is not there and you choose another folder.

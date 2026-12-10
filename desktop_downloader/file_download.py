@@ -199,8 +199,12 @@ def direct_download(
     on_status: StatusCallback | None = None,
     on_progress: ProgressCallback | None = None,
     on_metrics: MetricsCallback | None = None,
+    on_name: Callable[[str], None] | None = None,
+    prefer_server_name: bool = False,
     timeout: float = 30,
 ) -> Path:
+    """Save a plain file. ``prefer_server_name``: ``filename`` was only guessed from the link
+    (the browser had not named the file yet), so the server's own name wins when it sends one."""
     download_dir = Path(download_dir)
     download_dir.mkdir(parents=True, exist_ok=True)
     opener = _opener(cookiefile, url)
@@ -219,7 +223,7 @@ def direct_download(
 
     # When the browser already named the file, a stopped download is continued with the very
     # first request; otherwise the name comes from the response headers.
-    known = clean_filename(filename, "") if extension_of(filename) else ""
+    known = clean_filename(filename, "") if extension_of(filename) and not prefer_server_name else ""
     final = _target(download_dir, known) if known else None
     part = final.with_name(final.name + PART_SUFFIX) if final else None
     start = part.stat().st_size if part is not None and part.exists() else 0
@@ -231,10 +235,19 @@ def direct_download(
     with ExitStack() as responses:
         responses.enter_context(response)
         if final is None or part is None:
-            name = choose_filename(suggested=filename, disposition=response.headers.get("Content-Disposition") or "",
-                                   url=response.geturl() or url,
-                                   content_type=response.headers.get("Content-Type") or "")
+            disposition = response.headers.get("Content-Disposition") or ""
+            final_url = response.geturl() or url
+            server = ""
+            if prefer_server_name:
+                server = filename_from_disposition(disposition)
+                if not extension_of(server) and final_url != url:
+                    server = name_from_url(final_url)   # redirected to the real file
+            name = server if extension_of(server) else choose_filename(
+                suggested=filename, disposition=disposition, url=final_url,
+                content_type=response.headers.get("Content-Type") or "")
             final = _target(download_dir, name)
+            if on_name and final.name != filename:
+                on_name(final.name)
             part = final.with_name(final.name + PART_SUFFIX)
             start = part.stat().st_size if part.exists() else 0
             accepts_ranges = "bytes" in (response.headers.get("Accept-Ranges") or "").lower()

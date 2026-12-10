@@ -138,6 +138,7 @@ class OptionsDialog(native.Dialog):
             "confirm_before_exit": boolean("confirm_before_exit", True),
             "close_to_tray": boolean("close_to_tray", True),
             "capture_dialog": boolean("capture_dialog", True),
+            "quiet_done_sites": string("quiet_done_sites", ""),
             "start_with_windows": boolean("start_with_windows", False),
             "auto_check_updates": boolean("auto_check_updates", True),
             "auto_download_updates": boolean("auto_download_updates", False),
@@ -193,6 +194,9 @@ class OptionsDialog(native.Dialog):
               v["clipboard_hotkey"], 2)
         check(box, "Ask where to save (with a progress window) for downloads started in the browser",
               v["capture_dialog"], 3)
+        ttk.Label(box, text="Don't show the \"Download complete\" window for these websites (comma separated):",
+                  wraplength=470).grid(row=4, column=0, columnspan=3, sticky="w", pady=(GAP, 2))
+        ttk.Entry(box, textvariable=v["quiet_done_sites"], width=60).grid(row=5, column=0, columnspan=3, sticky="ew")
 
         box = group(tab, "Appearance", row=2, column=0, sticky="ew", pady=(PAD, 0))
         ttk.Label(box, text="Theme:").grid(row=0, column=0, sticky="w", padx=(0, GAP))
