@@ -88,6 +88,7 @@ class MissingDriveTests(unittest.TestCase):
         fake._capture_ids = set()
         fake.pause_download = fake.resume_download = fake.cancel_download = fake.retry_download = None
         fake._enqueue_batch_downloads = lambda *a, **k: k["ids_out"].append("r1")
+        fake._look_up_real_name = lambda *a, **k: None   # no network lookup in this test
         made: dict = {}
 
         def form(shell, api, **kw):
