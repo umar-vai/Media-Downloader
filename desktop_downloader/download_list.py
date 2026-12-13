@@ -226,12 +226,14 @@ def queue_row(item: dict[str, Any], metrics: dict[str, Any] | None = None) -> di
     if status == "running":
         state = "downloading" if progress > 0.0005 else "connecting"
         text = f"{progress * 100:.1f}%" if state == "downloading" else "Connecting…"
+        if "limiting requests" in detail:
+            state, text = "connecting", f"Waiting for website  {progress * 100:.0f}%"
         for pattern, label in _FINISHING:
             if pattern.search(detail):
                 state, text = "finishing", label
                 break
         else:
-            if state == "connecting":
+            if state == "connecting" and not text.startswith("Waiting"):
                 text = next((label for pattern, label in _CONNECTING if pattern.search(detail)), text)
     elif status == "queued":
         state = "retrying" if attempts else "queued"

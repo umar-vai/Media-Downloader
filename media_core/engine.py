@@ -19,6 +19,7 @@ from yt_dlp.networking import Request
 from yt_dlp.utils import parse_m3u8_attributes
 
 from . import options as engine_options
+from . import throttle
 from .browser_resolver import resolve_with_installed_browser
 from .png_disguise import strip_png_disguise
 from .sources import (
@@ -606,10 +607,14 @@ def _download_from_analysis(
         streams = list(stream_state.items())
         count = max(expected_streams, len(streams))
         weight_total = sum(weights.values()) if weights and all(weights.values()) else 0.0
+        # The sound is a small part of the bytes but can take minutes, so no stream counts for
+        # less than this: otherwise the bar said 98% with most of the audio still to come.
+        shares = {key: max(size / weight_total, 0.12) for key, size in weights.items()} if weight_total else {}
+        share_total = sum(shares.values())
         value = 0.0
         for key, state in streams:
             fraction = state["done"] if state.get("finished") else state["fraction"]
-            weight = (weights.get(key, 0.0) / weight_total) if weight_total else 1.0 / count
+            weight = (shares.get(key, 0.0) / share_total) if share_total else 1.0 / count
             value += fraction * weight
         # leave headroom for the merge / conversion step
         value = min(value, 0.985)
@@ -704,6 +709,16 @@ def _download_from_analysis(
                 on_progress(overall_progress(), "Download finished")
             if on_status and len(stream_state) >= expected_streams:
                 on_status("Finalizing file")
+
+    def on_server_busy(seconds: int) -> None:
+        if on_metrics:
+            # Nothing is arriving: do not leave the old speed and time left on screen.
+            done = sum(s.get("downloaded", 0.0) for s in stream_state.values())
+            total = sum(s.get("total", 0.0) for s in stream_state.values())
+            on_metrics({"downloaded_bytes": int(done), "total_bytes": int(total), "speed_bps": 0.0,
+                        "eta_seconds": None, "total_is_estimate": True})
+        if on_status:
+            on_status(f"The website is limiting requests, continuing in {seconds} s")
 
     def post_hook(data: dict[str, Any]) -> None:
         _check_cancel(cancel_event)
@@ -811,6 +826,7 @@ def _download_from_analysis(
         ydl = yt_dlp.YoutubeDL({**params, "postprocessor_args": active_post_args, "paths": active_paths})
         if mode.lower() != "audio":
             _match_hls_audio(ydl)
+        throttle.install(ydl, lambda: _check_cancel(cancel_event), on_server_busy)
         ydl.add_post_processor(plan_pp, when="video")
         if metadata_pp is not None:
             pp = _MetadataPP(
@@ -864,7 +880,7 @@ def _download_from_analysis(
             with make_ydl(engine_options.apply_request_options({**opts, **cached_network_options})) as ydl:
                 ydl.process_ie_result(copy.deepcopy(cached_info), download=True)
             downloaded_ok = True
-        except Cancelled:
+        except (Cancelled, throttle.RateLimited):
             raise
         except Exception as exc:
             errors.append(f"Analyzed media: {str(exc).strip()}")
@@ -892,7 +908,7 @@ def _download_from_analysis(
             with make_ydl(engine_options.apply_request_options({**opts, **refreshed_network_options})) as ydl:
                 ydl.process_ie_result(copy.deepcopy(refreshed_info), download=True)
             downloaded_ok = True
-        except Cancelled:
+        except (Cancelled, throttle.RateLimited):
             raise
         except Exception as exc:
             errors.append(f"Fresh media info: {str(exc).strip()}")
@@ -913,7 +929,7 @@ def _download_from_analysis(
                     )
                 downloaded_ok = True
                 break
-            except Cancelled:
+            except (Cancelled, throttle.RateLimited):
                 raise
             except Exception as exc:
                 errors.append(f"Fallback {index}: {str(exc).strip()}")

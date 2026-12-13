@@ -13,6 +13,14 @@ Downloaded files are saved to:
 
 You can change the save location from Settings.
 
+## v6.1.5
+
+- Streamed videos no longer freeze half way when a website says "429 Too Many Requests". All downloads together
+  now ask one server for at most 6 pieces at a time. When it refuses, the app waits, slows down and continues
+  from the same piece. The list shows "Waiting for website" while it does.
+- If a server keeps refusing for 10 minutes the download stops with a clear message and keeps what it has.
+- The percentage no longer shows about 98% while much of the sound is still to be downloaded.
+
 ## v6.1.4
 
 - The "New download" window has a new box: Show the "Download complete" window for this website. Clear it and
