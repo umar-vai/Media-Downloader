@@ -1074,7 +1074,23 @@ async fn connection(run: Arc<Run>, c: usize) -> Result<(), PieceError> {
                 down_since.get_or_insert_with(Instant::now);
             }
             match got {
-                Ok(()) => break,
+                Ok(()) => {
+                    // Media Downloader: a piece disguised as a PNG image loses the image
+                    // (unpng.rs); a gallery's files are real pictures and stay as they are.
+                    if run.files.is_none() {
+                        let file = run.file(i);
+                        match tokio::task::spawn_blocking(move || crate::unpng::strip_file(&file))
+                            .await
+                        {
+                            Ok(Ok(true)) if i == 0 => run
+                                .shared
+                                .note("The pieces come disguised as PNG images: the images are taken off".into()),
+                            Ok(Err(e)) => run.shared.note(format!("Piece {}: {e}", i + 1)),
+                            _ => {}
+                        }
+                    }
+                    break;
+                }
                 // The server is down for now: wait it out (up to 30 s between tries).
                 Err(PieceError::Down(e))
                     if down_since.is_some_and(|t: Instant| t.elapsed() < DOWN_PATIENCE) =>

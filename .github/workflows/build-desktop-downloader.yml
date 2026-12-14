@@ -163,6 +163,24 @@ jobs:
             --icon desktop_downloader/assets/app_icon.ico `
             desktop_downloader/updater.py
 
+      - name: Build tools EXE (recorders and editor, started by version 7's Tasks menu)
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed `
+            --name MediaDownloaderTools `
+            --icon desktop_downloader/assets/app_icon.ico `
+            --add-data "desktop_downloader/assets/app_icon.ico;assets" `
+            --paths "." --paths "desktop_downloader" `
+            --collect-submodules media_core `
+            --collect-all yt_dlp `
+            --collect-all imageio_ffmpeg `
+            --collect-all pystray `
+            --hidden-import pystray._win32 `
+            --collect-all soundcard `
+            --collect-all PIL `
+            --add-binary "dist/mpv.exe;." `
+            desktop_downloader/tools_launcher.py
+
       - name: Build and test native C++ desktop
         shell: pwsh
         run: ./desktop_downloader/ci/build_native_desktop.ps1 -Destination dist/native_desktop
@@ -354,6 +372,7 @@ jobs:
           path: |
             dist/MediaDownloader.exe
             dist/MediaDownloader.exe.sha256
+            dist/MediaDownloaderTools.exe
             dist/MediaDownloaderSetup.exe
             dist/MediaDownloaderSetup.exe.sha256
             dist/MediaDownloaderPortable.zip

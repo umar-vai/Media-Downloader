@@ -43,6 +43,8 @@ pub mod resolve;
 pub mod roots;
 pub mod servers;
 pub mod streams;
+/// Media Downloader: HLS pieces disguised as PNG images.
+pub mod unpng;
 // System helper discovery, on every system (#452): a copy found on the PATH (a package manager's,
 // Homebrew's, pip's or an installer's), used when MDM has none of its own.
 mod system;
