@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Media Downloader
+Comment=Download manager
+Exec=mediadownloader %U
+Icon=io.github.anefzaoui.mediadownloader
+Terminal=false
+Categories=Network;FileTransfer;
+StartupWMClass=mediadownloader
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;
+Keywords=mdm;download manager;downloader;torrent;

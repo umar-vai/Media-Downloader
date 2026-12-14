@@ -1,0 +1,148 @@
+# Media Downloader 7 (v7/, Rust): build, sign and publish a release.
+#
+# Run it by pushing a tag v7.x.y (the version in v7/Cargo.toml), or by hand (Actions → Release
+# version 7 → Run workflow), which builds the same files and keeps them as the run's artifact
+# without publishing.
+#
+# What a release carries, and why:
+#   MediaDownloader-<v>-setup.exe, -x64.zip, -portable.zip   version 7 (tools/installer/build.ps1),
+#       with our own ffmpeg build inside (ffmpeg-builds.txt names it); the recorders and the
+#       editor are part of the app (Rust)
+#   SHA256SUMS.txt + .sig      version 7 updates itself only from a list signed with our release
+#                              key (secret MEDIA_DOWNLOADER_RELEASE_KEY; public half in
+#                              v7/crates/tools/keys/mdm-release.asc)
+#   ffmpeg-builds.txt + .sig   the ffmpeg builds version 7 may install, signed with the same key
+#   MediaDownloaderSetup.exe, MediaDownloader.exe (+ .sha256)   the names version 6's updater
+#                              looks for, so version 6 moves up to version 7 by itself
+name: Release version 7
+
+on:
+  push:
+    tags:
+      - 'v7.*'
+  workflow_dispatch:
+
+concurrency:
+  group: release-v7-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Python only for the release scripts (tools/release/version.py, build.ps1).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # --- Version 7 itself ---
+      - name: Rust toolchain
+        working-directory: v7
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            v7/target
+          key: v7-release-${{ runner.os }}-${{ hashFiles('v7/Cargo.lock') }}
+          restore-keys: v7-release-${{ runner.os }}-
+
+      - name: Tag matches Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/')
+        working-directory: v7
+        run: python tools/release/version.py check
+
+      # BoringSSL (the browser-like connection) is built with NASM; the runner has CMake and
+      # LLVM's libclang.
+      - name: NASM and Inno Setup
+        run: |
+          choco install nasm innosetup --no-progress -y
+          "C:\Program Files\NASM" >> $env:GITHUB_PATH
+          if (Test-Path "C:\Program Files\LLVM\bin") { "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV }
+
+      - name: Tests
+        working-directory: v7
+        run: cargo test --locked --workspace
+
+      - name: Installer and zips (ffmpeg inside)
+        working-directory: v7
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/installer/build.ps1 -Arch x64
+
+      # --- Signing: SHA256SUMS.txt and ffmpeg-builds.txt, with our release key ---
+      - name: Sign
+        working-directory: v7
+        env:
+          RELEASE_KEY: ${{ secrets.MEDIA_DOWNLOADER_RELEASE_KEY }}
+        run: |
+          $fpr = "28EC59151B7A9884DF95C96FE108FF610FF877D5"
+          $dist = "target/dist"
+          if (-not $env:RELEASE_KEY) { throw "The MEDIA_DOWNLOADER_RELEASE_KEY secret isn't set: an unsigned release can't update anyone." }
+          $key = Join-Path $env:RUNNER_TEMP "release.asc"
+          Set-Content -Encoding ascii $key $env:RELEASE_KEY
+          gpg --batch --quiet --import $key
+          Remove-Item $key
+          # One list of every file of version 7 in this release.
+          Remove-Item "$dist/SHA256SUMS*.txt" -ErrorAction SilentlyContinue
+          $sums = Get-ChildItem $dist -File | Where-Object { $_.Name -like "MediaDownloader-*" } | Sort-Object Name |
+            ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
+          Set-Content -Encoding ascii "$dist/SHA256SUMS.txt" $sums
+          Copy-Item tools/release/ffmpeg-builds.txt "$dist/ffmpeg-builds.txt"
+          foreach ($f in "SHA256SUMS.txt", "ffmpeg-builds.txt") {
+            gpg --batch --yes --detach-sign --local-user $fpr --output "$dist/$f.sig" "$dist/$f"
+            if ($LASTEXITCODE) { throw "signing $f failed" }
+            gpg --batch --verify "$dist/$f.sig" "$dist/$f"
+            if ($LASTEXITCODE) { throw "the signature of $f doesn't verify" }
+          }
+
+      # --- What version 6's updater looks for: version 7 under the names it knows ---
+      - name: Files for version 6's updater
+        working-directory: v7
+        run: |
+          $v = python tools/release/version.py get
+          $dist = "target/dist"
+          Copy-Item "$dist/MediaDownloader-$v-setup.exe" "$dist/MediaDownloaderSetup.exe"
+          Copy-Item "target/x86_64-pc-windows-msvc/release/mediadownloader.exe" "$dist/MediaDownloader.exe"
+          foreach ($f in "MediaDownloaderSetup.exe", "MediaDownloader.exe") {
+            $h = (Get-FileHash "$dist/$f" -Algorithm SHA256).Hash.ToLower()
+            Set-Content -Encoding ascii "$dist/$f.sha256" "$h  $f"
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: media-downloader-7
+          path: |
+            v7/target/dist/*.exe
+            v7/target/dist/*.zip
+            v7/target/dist/*.txt
+            v7/target/dist/*.sig
+            v7/target/dist/*.sha256
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v7.')
+        working-directory: v7
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $files = Get-ChildItem target/dist -File | Where-Object { $_.Extension -in ".exe", ".zip", ".txt", ".sig", ".sha256" } |
+            ForEach-Object { $_.FullName }
+          gh release create $tag @files --repo "${{ github.repository }}" --title "Media Downloader $($tag.TrimStart('v'))" --generate-notes --latest
+          if ($LASTEXITCODE) { throw "publishing failed" }

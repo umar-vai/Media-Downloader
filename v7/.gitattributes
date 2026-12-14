@@ -1,0 +1,4 @@
+# Keep the Rust sources byte-for-byte as upstream has them (tests read some files raw).
+* text=auto eol=lf
+*.png binary
+*.ico binary

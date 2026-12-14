@@ -1,0 +1,64 @@
+{
+    "manifest_version": 3,
+    "default_locale": "en",
+    "name": "__MSG_name__",
+    "version": "0.0.0",
+    "description": "__MSG_description__",
+    "homepage_url": "https://github.com/umar-vai/Media-Downloader/",
+    "minimum_chrome_version": "109",
+    "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsDdAg/mt/rTnybqBOmazsTqjb/5hvaigrIN5+hxL4MQAbys+wGZmNr0yeMEVVf5WGYlRlrrVP5+bOmOTqPrGlYLIrpWI98PNz0S4c56dUvx1I2SF8brCmTTvRd3BhqEAfN/PkkLHX1cKzusttdDcTdx5/kMCpoGRRdqKwcgPjwa68Amt28dN45nSapbtvDSBna+0dShOHruYPJJGfqlpsN59ejDdkWBPM+jPx6Y6S3SGMjyMDWSx6JN3ucEforuW4u7BJ5RRaekyftBTPA5DIxNyAZ230DlwKIYnTU5pGnasw1FmMctSbCfkaCe+nvEV/jLFdHAPaCZ10wq6Ro5f7wIDAQAB",
+    "permissions": [
+        "downloads",
+        "contextMenus",
+        "nativeMessaging",
+        "cookies",
+        "storage",
+        "webRequest",
+        "scripting",
+        "declarativeNetRequestWithHostAccess",
+        "proxy"
+    ],
+    "host_permissions": [
+        "<all_urls>"
+    ],
+    "background": {
+        "service_worker": "background.js"
+    },
+    "action": {
+        "default_popup": "popup.html",
+        "default_title": "__MSG_name__",
+        "default_icon": {
+            "16": "icons/icon-16.png",
+            "32": "icons/icon-32.png"
+        }
+    },
+    "content_scripts": [
+        {
+            "matches": [
+                "<all_urls>"
+            ],
+            "js": [
+                "video.js"
+            ],
+            "all_frames": true,
+            "match_about_blank": true,
+            "run_at": "document_start"
+        },
+        {
+            "matches": [
+                "<all_urls>"
+            ],
+            "js": [
+                "page.js"
+            ],
+            "all_frames": true,
+            "run_at": "document_start"
+        }
+    ],
+    "icons": {
+        "16": "icons/icon-16.png",
+        "32": "icons/icon-32.png",
+        "48": "icons/icon-48.png",
+        "128": "icons/icon-128.png"
+    }
+}

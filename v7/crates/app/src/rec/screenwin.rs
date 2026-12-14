@@ -1,0 +1,468 @@
+//! The screen recorder's window (Tasks → Screen recorder...), drawn with the app's own controls.
+
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use egui::{Rect, pos2};
+
+use super::screen::{
+    self, ENCODERS, Engine, FRAME_RATES, Monitor, QUALITIES, RESOLUTIONS, Region, Session, Settings,
+    State, WEBCAM_POSITIONS, WEBCAM_SIZES,
+};
+use crate::dialogs::{Outcome, window};
+use crate::winui::{self, ButtonKind, r};
+
+const W: f32 = 500.0;
+const H: f32 = 430.0;
+
+/// What ffmpeg on this PC can do, found once in the background.
+#[derive(Default)]
+struct Found {
+    encoders: Vec<String>,
+    ddagrab: bool,
+    webcams: Vec<String>,
+}
+
+pub struct ScreenRecorder {
+    settings: Settings,
+    monitors: Vec<Monitor>,
+    speakers: Vec<String>,
+    mics: Vec<String>,
+    found: Option<Found>,
+    finding: Option<mpsc::Receiver<Found>>,
+    picking: Option<mpsc::Receiver<Option<Region>>>,
+    session: Option<Session>,
+    finishing: Option<mpsc::Receiver<Result<PathBuf, String>>>,
+    status: String,
+    saved: Option<PathBuf>,
+    open: Option<&'static str>,
+}
+
+fn settings_file() -> Option<PathBuf> {
+    mdm_ipc::data_dir().map(|d| d.join("screen-recorder.json"))
+}
+
+fn ffmpeg() -> Option<PathBuf> {
+    mdm_tools::tools_dir()
+        .and_then(|d| mdm_tools::ffmpeg::installed(&d))
+        .map(|i| i.exe)
+}
+
+impl ScreenRecorder {
+    pub fn new() -> Self {
+        let settings = settings_file()
+            .and_then(|f| std::fs::read(f).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let (speakers, mics) = super::audio::devices();
+        let finding = ffmpeg().map(|ff| {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(Found {
+                    encoders: screen::usable_encoders(&ff),
+                    ddagrab: screen::ddagrab_works(&ff),
+                    webcams: screen::webcams(&ff),
+                });
+            });
+            rx
+        });
+        ScreenRecorder {
+            settings,
+            monitors: screen::monitors(),
+            speakers,
+            mics,
+            found: None,
+            finding,
+            picking: None,
+            session: None,
+            finishing: None,
+            status: crate::i18n::t("Ready").to_owned(),
+            saved: None,
+            open: None,
+        }
+    }
+
+    fn save_settings(&self) {
+        if let Some(f) = settings_file()
+            && let Ok(text) = serde_json::to_vec_pretty(&self.settings)
+        {
+            let _ = std::fs::write(f, text);
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.session.is_some() || self.finishing.is_some()
+    }
+
+    fn monitor(&self) -> Option<Monitor> {
+        self.monitors
+            .get(self.settings.monitor)
+            .or_else(|| self.monitors.iter().find(|m| m.primary))
+            .or(self.monitors.first())
+            .copied()
+    }
+
+    /// The area to record, and the screen that holds it.
+    fn target(&self) -> Option<(Region, Monitor)> {
+        let mon = self.monitor()?;
+        match self.settings.region {
+            Some(region) => {
+                let holder = self
+                    .monitors
+                    .iter()
+                    .find(|m| {
+                        region.x >= m.left
+                            && region.y >= m.top
+                            && region.x + region.w <= m.left + m.width
+                            && region.y + region.h <= m.top + m.height
+                    })
+                    .copied();
+                let bounds = holder.map_or(mon.rect(), |m| m.rect());
+                Some((screen::normalize(region, Some(bounds)), holder.unwrap_or(mon)))
+            }
+            None => Some((screen::normalize(mon.rect(), None), mon)),
+        }
+    }
+
+    fn start(&mut self) {
+        self.saved = None;
+        let Some(ff) = ffmpeg() else {
+            self.status = crate::i18n::t("ffmpeg is needed to record: install it in Options → Helpers").to_owned();
+            return;
+        };
+        let Some((region, mon)) = self.target() else {
+            self.status = crate::i18n::t("No screen was found").to_owned();
+            return;
+        };
+        let found = self.found.as_ref();
+        // Desktop Duplication only for an area on one screen; else GDI.
+        let engine = if found.is_some_and(|f| f.ddagrab) {
+            Engine::Ddagrab { output: mon.index, origin: (mon.left, mon.top) }
+        } else {
+            Engine::Gdigrab
+        };
+        let usable = found.map(|f| f.encoders.clone()).unwrap_or_else(|| vec!["x264".into()]);
+        let encoder = screen::resolve_encoder(&self.settings.encoder, &usable);
+        match Session::start(self.settings.clone(), ff, region, engine, encoder) {
+            Ok(s) => {
+                self.session = Some(s);
+                self.status = crate::i18n::t("Recording").to_owned();
+                self.save_settings();
+            }
+            Err(e) => self.status = e,
+        }
+    }
+
+    fn stop(&mut self) {
+        let Some(session) = self.session.take() else { return };
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(session.stop());
+        });
+        self.finishing = Some(rx);
+        self.status = crate::i18n::t("Saving…").to_owned();
+    }
+
+    fn poll(&mut self) {
+        if let Some(rx) = &self.finding
+            && let Ok(found) = rx.try_recv()
+        {
+            self.found = Some(found);
+            self.finding = None;
+        }
+        if let Some(rx) = &self.picking
+            && let Ok(region) = rx.try_recv()
+        {
+            self.picking = None;
+            if let Some(region) = region.filter(|r| r.w >= 16 && r.h >= 16) {
+                self.settings.region = Some(region);
+                self.save_settings();
+            }
+        }
+        if let Some(s) = &mut self.session
+            && let Some(why) = s.failed()
+        {
+            self.status = why;
+            self.stop();
+        }
+        if let Some(rx) = &self.finishing
+            && let Ok(result) = rx.try_recv()
+        {
+            self.finishing = None;
+            match result {
+                Ok(file) => {
+                    self.status = crate::i18n::fmt(
+                        crate::i18n::t("Saved: {file}"),
+                        &[("file", &file.file_name().unwrap_or_default().to_string_lossy())],
+                    );
+                    self.saved = Some(file);
+                }
+                Err(e) => self.status = e,
+            }
+        }
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) -> Outcome<()> {
+        self.poll();
+        if self.busy() || self.finding.is_some() || self.picking.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        window(ctx, "screen-recorder", "Screen recorder", [W, H], true, winui::BG(), |ui, o| {
+            self.body(ui, o)
+        })
+    }
+
+    /// A drop-down: its shown value, its items; the index chosen.
+    #[allow(clippy::too_many_arguments)]
+    fn combo(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: &'static str,
+        rc: Rect,
+        shown: &str,
+        items: &[String],
+        enabled: bool,
+    ) -> Option<usize> {
+        let p = ui.painter().clone();
+        let mut open = self.open == Some(id);
+        winui::combo_frame(&p, rc, open);
+        winui::fit(
+            ui,
+            &p,
+            rc.min.x + 4.0,
+            rc.min.y + 15.0,
+            shown,
+            if enabled { winui::TEXT() } else { winui::MUTED() },
+            rc.max.x - 20.0,
+            (id, 0),
+        );
+        if enabled && winui::combo_arrow(ui, rc, id, open).clicked() {
+            open = !open;
+            self.open = open.then_some(id);
+        }
+        if open {
+            let picked = winui::drop_list(ui, &format!("{id}-list"), rc, items, "", &mut open);
+            if !open {
+                self.open = None;
+            }
+            return picked;
+        }
+        None
+    }
+
+    fn body(&mut self, ui: &mut egui::Ui, o: egui::Pos2) -> Outcome<()> {
+        let p = ui.painter().clone();
+        let idle = self.session.is_none() && self.finishing.is_none() && self.picking.is_none();
+        let t = crate::i18n::t;
+        let mut y = 12.0;
+
+        // What to record.
+        winui::label(&p, o.x + 16.0, o.y + y + 15.0, t("Record:"), idle);
+        let mut whole: Vec<String> = self.monitors.iter().map(Monitor::label).collect();
+        if whole.is_empty() {
+            whole.push(t("Whole screen").to_owned());
+        }
+        let shown = match self.settings.region {
+            Some(rg) => format!("{} {}×{} ({}, {})", t("Area"), rg.w, rg.h, rg.x, rg.y),
+            None => whole.get(self.settings.monitor).cloned().unwrap_or_else(|| whole[0].clone()),
+        };
+        if let Some(i) = self.combo(ui, "scr-what", r(o, 110.0, y, 230.0, 21.0), &shown, &whole, idle) {
+            self.settings.monitor = i;
+            self.settings.region = None;
+        }
+        if winui::button(ui, r(o, 348.0, y - 1.0, 136.0, 23.0), "Select area...", ButtonKind::Normal, false, None)
+            .clicked()
+            && idle
+        {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(super::pick::pick_region());
+            });
+            self.picking = Some(rx);
+        }
+        y += 32.0;
+
+        // Quality.
+        winui::label(&p, o.x + 16.0, o.y + y + 15.0, t("Frames:"), idle);
+        let rates: Vec<String> = FRAME_RATES.iter().map(|f| format!("{f} fps")).collect();
+        if let Some(i) = self.combo(ui, "scr-fps", r(o, 110.0, y, 90.0, 21.0), &format!("{} fps", self.settings.fps), &rates, idle) {
+            self.settings.fps = FRAME_RATES[i];
+        }
+        winui::label(&p, o.x + 214.0, o.y + y + 15.0, t("Quality:"), idle);
+        let qualities: Vec<String> = QUALITIES.iter().map(|(n, _)| t(n).to_owned()).collect();
+        if let Some(i) = self.combo(ui, "scr-quality", r(o, 280.0, y, 100.0, 21.0), &t(&self.settings.quality.clone()).to_owned(), &qualities, idle) {
+            self.settings.quality = QUALITIES[i].0.to_owned();
+        }
+        let sizes: Vec<String> = RESOLUTIONS.iter().map(|(n, _)| t(n).to_owned()).collect();
+        if let Some(i) = self.combo(ui, "scr-size", r(o, 388.0, y, 96.0, 21.0), &t(&self.settings.resolution.clone()).to_owned(), &sizes, idle) {
+            self.settings.resolution = RESOLUTIONS[i].0.to_owned();
+        }
+        y += 32.0;
+
+        winui::label(&p, o.x + 16.0, o.y + y + 15.0, t("Encoder:"), idle);
+        let usable = self.found.as_ref().map(|f| f.encoders.clone());
+        let encoders: Vec<String> = ENCODERS
+            .iter()
+            .map(|(n, k)| {
+                let missing = *k != "auto" && usable.as_ref().is_some_and(|u| !u.iter().any(|x| x == k));
+                if missing { format!("{} ({})", t(n), t("not on this PC")) } else { t(n).to_owned() }
+            })
+            .collect();
+        let shown = ENCODERS
+            .iter()
+            .find(|(_, k)| *k == self.settings.encoder)
+            .map_or("Auto", |(n, _)| n);
+        if let Some(i) = self.combo(ui, "scr-encoder", r(o, 110.0, y, 180.0, 21.0), t(shown), &encoders, idle) {
+            self.settings.encoder = ENCODERS[i].1.to_owned();
+        }
+        let containers = vec!["MP4".to_owned(), "MKV".to_owned()];
+        let shown = self.settings.container.clone();
+        if let Some(i) = self.combo(ui, "scr-container", r(o, 300.0, y, 80.0, 21.0), &shown, &containers, idle) {
+            self.settings.container = containers[i].clone();
+        }
+        let mut mouse = self.settings.draw_mouse;
+        if winui::checkbox(ui, pos2(o.x + 392.0, o.y + y + 3.0), &mut mouse, "Mouse pointer", idle).changed() {
+            self.settings.draw_mouse = mouse;
+        }
+        y += 36.0;
+
+        // Sound.
+        let mut system = self.settings.system_audio;
+        if winui::checkbox(ui, pos2(o.x + 16.0, o.y + y + 3.0), &mut system, "System sound", idle).changed() {
+            self.settings.system_audio = system;
+        }
+        let default_out = t("Default speaker or headset").to_owned();
+        let mut outs = vec![default_out.clone()];
+        outs.extend(self.speakers.iter().cloned());
+        let shown = self.settings.speaker.clone().unwrap_or(default_out);
+        if let Some(i) = self.combo(ui, "scr-speaker", r(o, 150.0, y, 334.0, 21.0), &shown, &outs, idle && self.settings.system_audio) {
+            self.settings.speaker = (i > 0).then(|| outs[i].clone());
+        }
+        y += 30.0;
+        winui::label(&p, o.x + 16.0, o.y + y + 15.0, t("Microphone:"), idle);
+        let none = t("No microphone").to_owned();
+        let mut ins = vec![none.clone()];
+        ins.extend(self.mics.iter().cloned());
+        let shown = self.settings.microphone.clone().unwrap_or(none);
+        if let Some(i) = self.combo(ui, "scr-mic", r(o, 150.0, y, 334.0, 21.0), &shown, &ins, idle) {
+            self.settings.microphone = (i > 0).then(|| ins[i].clone());
+        }
+        y += 32.0;
+
+        // Webcam.
+        winui::label(&p, o.x + 16.0, o.y + y + 15.0, t("Webcam:"), idle);
+        let no_cam = t("No webcam").to_owned();
+        let mut cams = vec![no_cam.clone()];
+        if let Some(f) = &self.found {
+            cams.extend(f.webcams.iter().cloned());
+        }
+        let shown = self.settings.webcam.clone().unwrap_or(no_cam);
+        if let Some(i) = self.combo(ui, "scr-cam", r(o, 150.0, y, 150.0, 21.0), &shown, &cams, idle) {
+            self.settings.webcam = (i > 0).then(|| cams[i].clone());
+        }
+        let has_cam = self.settings.webcam.is_some();
+        let places: Vec<String> = WEBCAM_POSITIONS.iter().map(|n| t(n).to_owned()).collect();
+        let shown = self.settings.webcam_position.clone();
+        if let Some(i) = self.combo(ui, "scr-cam-at", r(o, 308.0, y, 100.0, 21.0), t(&shown), &places, idle && has_cam) {
+            self.settings.webcam_position = WEBCAM_POSITIONS[i].to_owned();
+        }
+        let cam_sizes: Vec<String> = WEBCAM_SIZES.iter().map(|(n, _)| t(n).to_owned()).collect();
+        let shown = self.settings.webcam_size.clone();
+        if let Some(i) = self.combo(ui, "scr-cam-size", r(o, 416.0, y, 68.0, 21.0), t(&shown), &cam_sizes, idle && has_cam) {
+            self.settings.webcam_size = WEBCAM_SIZES[i].0.to_owned();
+        }
+        y += 36.0;
+
+        // Levels.
+        let (sys, mic) = self.session.as_ref().map(Session::levels).unwrap_or_default();
+        winui::label(&p, o.x + 16.0, o.y + y + 10.0, t("System"), true);
+        winui::meter(&p, r(o, 110.0, y, W - 126.0, 12.0), sys);
+        y += 20.0;
+        winui::label(&p, o.x + 16.0, o.y + y + 10.0, t("Microphone"), true);
+        winui::meter(&p, r(o, 110.0, y, W - 126.0, 12.0), mic);
+        y += 28.0;
+
+        // Where.
+        winui::label(&p, o.x + 16.0, o.y + y + 15.0, t("Save to:"), true);
+        let folder = self.settings.output_dir.display().to_string();
+        winui::fit(ui, &p, o.x + 110.0, o.y + y + 15.0, &folder, winui::TEXT(), o.x + W - 104.0, ("scr-folder", 0));
+        if winui::button(ui, r(o, W - 96.0, y, 80.0, 23.0), "Change...", ButtonKind::Normal, false, None).clicked()
+            && idle
+            && let Some(dir) = winui::file_dialog(t("Save recordings to"))
+                .set_directory(&self.settings.output_dir)
+                .pick_folder()
+        {
+            self.settings.output_dir = dir;
+            self.save_settings();
+        }
+        y += 36.0;
+
+        // Time, size, status.
+        let elapsed = self.session.as_ref().map(Session::elapsed).unwrap_or_default();
+        let secs = elapsed.as_secs();
+        let size = self.session.as_ref().map(Session::bytes).unwrap_or(0);
+        winui::text(
+            &p,
+            o.x + 16.0,
+            o.y + y + 12.0,
+            &format!(
+                "{:02}:{:02}:{:02}   {:.1} MB",
+                secs / 3600,
+                secs / 60 % 60,
+                secs % 60,
+                size as f64 / 1_048_576.0
+            ),
+            winui::TEXT(),
+        );
+        winui::fit(ui, &p, o.x + 180.0, o.y + y + 12.0, &self.status, winui::MUTED(), o.x + W - 16.0, ("scr-status", 0));
+
+        // Buttons.
+        let by = H - 34.0;
+        let state = self.session.as_ref().map(Session::state);
+        let label = match state {
+            None => "Record",
+            Some(State::Recording) => "Pause",
+            Some(State::Paused) => "Resume",
+        };
+        if winui::button(ui, r(o, 16.0, by, 90.0, 23.0), label, ButtonKind::Default, false, None).clicked()
+            && self.finishing.is_none()
+            && self.picking.is_none()
+        {
+            match state {
+                None => self.start(),
+                Some(State::Recording) => {
+                    if let Some(s) = &mut self.session {
+                        self.status = s.pause().err().unwrap_or_else(|| t("Paused").to_owned());
+                    }
+                }
+                Some(State::Paused) => {
+                    if let Some(s) = &mut self.session {
+                        self.status = s.resume().err().unwrap_or_else(|| t("Recording").to_owned());
+                    }
+                }
+            }
+        }
+        if winui::button(ui, r(o, 114.0, by, 90.0, 23.0), "Stop", ButtonKind::Normal, false, None).clicked()
+            && self.session.is_some()
+        {
+            self.stop();
+        }
+        if winui::button(ui, r(o, 212.0, by, 110.0, 23.0), "Open folder", ButtonKind::Normal, false, None).clicked() {
+            let _ = std::fs::create_dir_all(&self.settings.output_dir);
+            crate::launch::open(&self.settings.output_dir);
+        }
+        if let Some(file) = self.saved.clone()
+            && winui::button(ui, r(o, 330.0, by, 70.0, 23.0), "Play", ButtonKind::Normal, false, None).clicked()
+        {
+            crate::launch::open(&file);
+        }
+        let close = winui::button(ui, r(o, W - 76.0, by, 60.0, 23.0), "Close", ButtonKind::Normal, false, None).clicked();
+        if (close || (self.open.is_none() && winui::escape_pressed(ui))) && !self.busy() {
+            self.save_settings();
+            Outcome::Closed
+        } else {
+            Outcome::Open
+        }
+    }
+}
