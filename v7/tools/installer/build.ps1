@@ -30,7 +30,7 @@
 param([switch]$NoBuild, [string]$SignCommand = $env:MDM_SIGN_COMMAND,
   [ValidateSet("x64", "arm64", "x86")][string]$Arch = "x64", [switch]$Windows7, [switch]$BuildOnly,
   [string]$ToSign, [string]$Signed, [string]$SignedInstaller,
-  # Media Downloader's recorders and editor (MediaDownloaderTools.exe, PyInstaller).
+  # Optional: version 6's Python recorders and editor (MediaDownloaderTools.exe), added if given.
   [string]$Tools = $env:MEDIA_DOWNLOADER_TOOLS_EXE)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -154,8 +154,8 @@ function Get-BundledFfmpeg {
 }
 $ffmpeg = Get-BundledFfmpeg
 $isccArgs += "/DFfmpeg=$ffmpeg"
-if (-not $Tools -or -not (Test-Path $Tools)) { throw "MediaDownloaderTools.exe not found: pass -Tools <path>" }
-$isccArgs += "/DTools=$((Resolve-Path $Tools).Path)"
+# Optional: version 6's Python tools beside the app (the recorders and the editor are in the app).
+if ($Tools -and (Test-Path $Tools)) { $isccArgs += "/DTools=$((Resolve-Path $Tools).Path)" }
 
 if ($ToSign) {
   # With /DUninstallerDir, Inno Setup writes the uninstaller there unsigned and stops ("attach

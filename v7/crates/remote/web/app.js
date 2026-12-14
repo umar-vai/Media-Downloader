@@ -127,10 +127,10 @@ $('pair-form').addEventListener('submit', async (ev) => {
     showMain();
   } catch (e) {
     if (e.code === 'wrong-code' && e.body && e.body.left > 0) err.textContent = F('Wrong code. Tries left: {n}', { n: e.body.left });
-    else if (e.code === 'wrong-code') err.textContent = T('Wrong code. Show a new code in MDM and try again.');
-    else if (e.code === 'no-code') err.textContent = T('MDM shows no code now. Click Pair a device there first.');
+    else if (e.code === 'wrong-code') err.textContent = T('Wrong code. Show a new code in Media Downloader and try again.');
+    else if (e.code === 'no-code') err.textContent = T('Media Downloader shows no code now. Click Pair a device there first.');
     else if (e.code === 'too-soon') err.textContent = T('Wait a moment, then try again.');
-    else err.textContent = T('MDM does not answer. Check that it is running and on the same network.');
+    else err.textContent = T('Media Downloader does not answer. Check that it is running and on the same network.');
   }
 });
 
@@ -161,7 +161,7 @@ async function refresh() {
   } catch (e) {
     if (e.code === 'not-paired') return;
     failures++;
-    $('offline').textContent = T('MDM does not answer. Trying again...');
+    $('offline').textContent = T('Media Downloader does not answer. Trying again...');
     $('offline').hidden = false;
   }
   schedule();
@@ -264,7 +264,7 @@ async function toggle(id) {
   if (!x) return;
   try {
     await act(x.status === 'Downloading' ? 'pause' : 'start', [x.id]);
-  } catch (e) { toast(T('MDM could not do it.'), true); }
+  } catch (e) { toast(T('Media Downloader could not do it.'), true); }
   refresh();
 }
 
@@ -285,13 +285,13 @@ $('confirm').addEventListener('close', async () => {
   try {
     if (x.status === 'Downloading') await act('pause', [x.id]);
     const j = await act($('confirm-file').checked ? 'delete' : 'remove', [x.id]);
-    if (j.skipped && j.skipped.length) toast(T('MDM could not do it.'), true);
-  } catch (e) { toast(T('MDM could not do it.'), true); }
+    if (j.skipped && j.skipped.length) toast(T('Media Downloader could not do it.'), true);
+  } catch (e) { toast(T('Media Downloader could not do it.'), true); }
   refresh();
 });
 
 async function queueAction(name, start) {
-  try { await api('queue', { json: { name, start } }); } catch (e) { toast(T('MDM could not do it.'), true); }
+  try { await api('queue', { json: { name, start } }); } catch (e) { toast(T('Media Downloader could not do it.'), true); }
   refresh();
 }
 
@@ -340,15 +340,15 @@ $('add').addEventListener('submit', async (ev) => {
     } else {
       j = await api('add', { json: { url, category, queue, start } });
     }
-    toast(j && j.pending ? T('Added. MDM is reading the torrent: it joins the list in a moment.') : T('Added.'));
+    toast(j && j.pending ? T('Added. Media Downloader is reading the torrent: it joins the list in a moment.') : T('Added.'));
     $('url').value = '';
     $('file').value = '';
     chosenFile = null;
     $('file-name').hidden = true;
   } catch (e) {
-    if (e.code === 'unsupported') toast(T('MDM cannot download this address.'), true);
+    if (e.code === 'unsupported') toast(T('Media Downloader cannot download this address.'), true);
     else if (e.code === 'not-a-torrent') toast(T('This is not a torrent file.'), true);
-    else if (e.code !== 'not-paired') toast(T('MDM could not add it.'), true);
+    else if (e.code !== 'not-paired') toast(T('Media Downloader could not add it.'), true);
   } finally {
     button.disabled = false;
   }

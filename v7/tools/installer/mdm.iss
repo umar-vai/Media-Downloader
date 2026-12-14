@@ -35,10 +35,10 @@
 ; MDM's own ffmpeg for the processor (#2350): the zip tools/release/ffmpeg-builds.txt names, as
 ; build.ps1 downloaded and checked it (/DFfmpeg=...). MDM places it as its own copy at its first
 ; start (crates/tools/src/ffmpeg.rs BUNDLED); the uninstaller removes it with the programs.
-; Media Downloader's recorders and editor (MediaDownloaderTools.exe, built from
-; desktop_downloader/tools_launcher.py by PyInstaller): /DTools=<its path>.
-#ifndef Tools
-  #error Tools is not set: pass /DTools=<path of MediaDownloaderTools.exe>
+; The recorders and the editor are part of the app itself (Rust, crates/app/src/rec). Version 6's
+; Python tools (MediaDownloaderTools.exe) are added only when /DTools=<its path> is given.
+#ifdef Tools
+  #define HaveTools
 #endif
 #ifndef Ffmpeg
   #error Ffmpeg is not set: build with tools/installer/build.ps1 (it downloads the build)
@@ -181,7 +181,9 @@ Type: files; Name: "{app}\MediaDownloaderUpdater.exe"
 Type: files; Name: "{app}\mpv.exe"
 
 [Files]
+#ifdef HaveTools
 Source: "{#Tools}"; DestDir: "{app}"; DestName: "MediaDownloaderTools.exe"; Flags: ignoreversion
+#endif
 Source: "{#Root}\NOTICE-v7.md"; DestDir: "{app}"; DestName: "NOTICE.txt"; Flags: ignoreversion
 Source: "{#Bin}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion {#SignFlag}
 Source: "{#Bin}\{#HostExe}"; DestDir: "{app}"; Flags: ignoreversion {#SignFlag}
@@ -601,7 +603,7 @@ var
   Value, Data: String;
   Code: Integer;
 begin
-  Data := ExpandConstant('{userappdata}\mediadownloader');
+  Data := ExpandConstant('{userappdata}\mediadownloader7');
   if CurUninstallStep = usUninstall then
   begin
     ForgetIfOurs('Software\Classes\magnet', ExpandConstant('{app}\{#AppExe}'));

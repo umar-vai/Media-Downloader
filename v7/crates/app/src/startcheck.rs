@@ -281,7 +281,7 @@ impl StartCheck {
             crate::moved::Notice::helpers(
                 &data.join("tools"),
                 &std::env::temp_dir()
-                    .join("mediadownloader")
+                    .join("mediadownloader7")
                     .join("tools"),
             )
         };

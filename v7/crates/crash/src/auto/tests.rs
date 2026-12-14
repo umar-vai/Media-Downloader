@@ -592,7 +592,7 @@ fn a_filed_report_is_remembered_with_its_issue() {
     assert_eq!(r.len(), 1);
     assert_eq!((r[0].id.as_str(), r[0].issue), (p.id.as_str(), 2549));
     assert_eq!(r[0].signature, p.signature);
-    assert!(issue_url(2549).ends_with("/mediadownloader/issues/2549"));
+    assert!(issue_url(2549).ends_with("/Media-Downloader/issues/2549"));
 
     // Turned off: what waits is dropped unsent.
     queue(dir.path(), &p).unwrap();

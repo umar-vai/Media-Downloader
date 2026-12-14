@@ -1924,6 +1924,15 @@ pub struct App {
     about: Option<crate::help::About>,
     updates: Option<crate::help::Updates>,
     shortcuts: Option<crate::help::Shortcuts>,
+    /// Tasks → Audio recorder (Media Downloader's own, rec/audiowin.rs).
+    #[cfg(windows)]
+    audio_recorder: Option<crate::rec::audiowin::AudioRecorder>,
+    /// Tasks → Screen recorder (rec/screenwin.rs).
+    #[cfg(windows)]
+    screen_recorder: Option<crate::rec::screenwin::ScreenRecorder>,
+    /// Tasks → Media editor (rec/editorwin.rs).
+    #[cfg(windows)]
+    media_editor: Option<crate::rec::editorwin::MediaEditor>,
     tell_friend: Option<crate::help::TellFriend>,
     /// The language picker (View → Language...).
     lang_picker: Option<crate::langpick::Picker>,
@@ -3302,6 +3311,12 @@ impl App {
             about: None,
             updates: None,
             shortcuts: None,
+            #[cfg(windows)]
+            audio_recorder: None,
+            #[cfg(windows)]
+            screen_recorder: None,
+            #[cfg(windows)]
+            media_editor: None,
             tell_friend: None,
             lang_picker: None,
             setup: None,
@@ -4531,7 +4546,7 @@ impl App {
         };
         let mut added = 0;
         for f in found.finished {
-            let Ok(url) = Url::parse(&f.url) else {
+            let Ok(url) = url::Url::parse(&f.url) else {
                 continue;
             };
             if self.items.iter().any(|i| i.dest == f.file) {
@@ -14572,6 +14587,30 @@ impl App {
                 }
             }
             Cmd::ImportUnfinished => self.import_unfinished(),
+            // The audio recorder is written in Rust: its window is ours.
+            #[cfg(windows)]
+            Cmd::OurTool(crate::ourtools::Tool::Editor) => {
+                if self.media_editor.is_none() {
+                    self.media_editor = Some(crate::rec::editorwin::MediaEditor::new(None));
+                }
+                dialogs::raise(ctx, dialogs::dialog_viewport("media-editor"));
+            }
+            #[cfg(windows)]
+            Cmd::OurTool(crate::ourtools::Tool::Screen) => {
+                if self.screen_recorder.is_none() {
+                    self.screen_recorder = Some(crate::rec::screenwin::ScreenRecorder::new());
+                }
+                dialogs::raise(ctx, dialogs::dialog_viewport("screen-recorder"));
+            }
+            #[cfg(windows)]
+            Cmd::OurTool(crate::ourtools::Tool::Audio) => {
+                if self.audio_recorder.is_none() {
+                    self.audio_recorder = Some(crate::rec::audiowin::AudioRecorder::new());
+                }
+                dialogs::raise(ctx, dialogs::dialog_viewport("audio-recorder"));
+            }
+            // Elsewhere: the helper program (version 6's Python tools).
+            #[cfg(not(windows))]
             Cmd::OurTool(tool) => {
                 if let Err(why) = crate::ourtools::start(tool, None, None) {
                     // i18n: title of the message when the recorders or the editor can't start
@@ -15586,7 +15625,7 @@ impl App {
                 ),
                 // i18n: Tasks menu: cut, crop and convert a video or audio file
                 I(
-                    "Media &editor...",
+                    "Media editor...",
                     Cmd::OurTool(crate::ourtools::Tool::Editor),
                     true,
                     false,
@@ -20604,6 +20643,24 @@ impl App {
         if weekly != self.settings.update_check {
             self.settings.update_check = weekly;
             self.dirty = true;
+        }
+        #[cfg(windows)]
+        if let Some(d) = &mut self.media_editor
+            && !matches!(d.show(ctx), Outcome::Open)
+        {
+            self.media_editor = None;
+        }
+        #[cfg(windows)]
+        if let Some(d) = &mut self.screen_recorder
+            && !matches!(d.show(ctx), Outcome::Open)
+        {
+            self.screen_recorder = None;
+        }
+        #[cfg(windows)]
+        if let Some(d) = &mut self.audio_recorder
+            && !matches!(d.show(ctx), Outcome::Open)
+        {
+            self.audio_recorder = None;
         }
         if let Some(d) = &mut self.shortcuts
             && !matches!(d.show(ctx), Outcome::Open)

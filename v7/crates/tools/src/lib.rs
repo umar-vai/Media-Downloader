@@ -63,9 +63,10 @@ use sha2::{Digest, Sha256};
 
 /// yt-dlp's release signing key, from its repository (`public.key`).
 const YTDLP_KEY: &str = include_str!("../keys/yt-dlp.asc");
-/// Media Downloader's release signing key (Ed25519, fingerprint
-/// 5826D399249DE856EA087D802E293C28E8A69D74): release.yml signs each release's SHA256SUMS.txt
-/// with it (the MDM_RELEASE_KEY secret), and MDM updates itself only from a list it signed.
+/// Media Downloader's own release signing key (Ed25519, fingerprint
+/// 28EC59151B7A9884DF95C96FE108FF610FF877D5, made 2026-12-14): the v7 release workflow signs
+/// each release's SHA256SUMS.txt and ffmpeg-builds.txt with it (the MEDIA_DOWNLOADER_RELEASE_KEY
+/// secret), and the app updates itself only from a list it signed.
 const MDM_KEY: &str = include_str!("../keys/mdm-release.asc");
 /// Where releases come from: GitHub's API, else its pages (`github`, #1337).
 const RELEASES: &str = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";

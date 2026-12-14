@@ -96,6 +96,9 @@ md-5.workspace = true
 arboard.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# Media Downloader's audio recorder (rec/audio.rs): WASAPI capture, loopback included, and its WAV files.
+cpal = "0.16"
+hound = "3.5"
 windows-sys.workspace = true
 raw-window-handle = "0.6"
 # Latin, Greek and Cyrillic text drawn by DirectWrite as Windows' classic controls draw it

@@ -611,7 +611,9 @@ pub fn data_dir() -> Option<PathBuf> {
             return Some(dir);
         }
         let base = dirs::data_dir()?;
-        let dir = base.join("mediadownloader");
+        // Not "mediadownloader": Windows ignores case, and that is version 6's folder
+        // (%APPDATA%\MediaDownloader), which version 7 only reads, once (v6import.rs).
+        let dir = base.join("mediadownloader7");
         let legacy = base.join("idmnext");
         if !dir.exists() && legacy.is_dir() {
             let _ = std::fs::rename(&legacy, &dir);

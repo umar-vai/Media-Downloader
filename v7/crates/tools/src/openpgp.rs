@@ -784,17 +784,20 @@ mod tests {
 
     /// 2026-11-01, when the pinned keys were checked.
     const NOV_2026: u32 = 1_793_491_200;
+    /// 2026-12-15, after Media Downloader's own release key was made.
+    const DEC_15_2026: u32 = 1_797_292_800;
 
     #[test]
     fn the_pinned_keys_have_the_fingerprints_we_expect() {
         let fingerprint = |armored| {
-            let keys = signers(armored, NOV_2026);
+            // Media Downloader's key was made on 2026-12-14: checked as of a day later.
+            let keys = signers(armored, NOV_2026.max(DEC_15_2026));
             assert_eq!(keys.len(), 1);
             keys[0].clone()
         };
         assert_eq!(
             fingerprint(MDM_KEY),
-            "5826D399249DE856EA087D802E293C28E8A69D74"
+            "28EC59151B7A9884DF95C96FE108FF610FF877D5"
         );
         assert_eq!(
             fingerprint(YTDLP_KEY),

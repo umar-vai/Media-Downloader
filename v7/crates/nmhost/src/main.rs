@@ -2145,10 +2145,9 @@ mod tests {
     #[test]
     fn store_and_unpacked_extensions_both_allowed() {
         let manifest = chromium_manifest(&this_program().unwrap());
-        for id in [
-            "CHROME_STORE_ID_PENDING_xxxxxxxx",
-            "aobpabibdmgaiiliebemgnbdbboekhdn",
-        ] {
+        let ids = mdm_ipc::extension::chromium_ids();
+        assert!(ids.contains(&"aobpabibdmgaiiliebemgnbdbboekhdn"), "{ids:?}");
+        for id in ids {
             let o = format!("chrome-extension://{id}/");
             assert!(
                 manifest["allowed_origins"]

@@ -92,7 +92,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LIST = ROOT / "tools" / "release" / "ffmpeg-builds.txt"
 PINNED = ROOT / "crates" / "tools" / "keys" / "mdm-release.asc"
 # MDM's release key (crates/tools/src/lib.rs, release.yml).
-FINGERPRINT = "5826D399249DE856EA087D802E293C28E8A69D74"
+FINGERPRINT = "28EC59151B7A9884DF95C96FE108FF610FF877D5"
 REPO = "BtbN/FFmpeg-Builds"
 FORMAT = "mdm-ffmpeg-builds 1"
 # Windows 7's yt-dlp: the maintainer's builds (PyInstaller on a Python patched for Windows 7, and

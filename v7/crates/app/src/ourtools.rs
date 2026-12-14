@@ -5,6 +5,9 @@
 //!
 //! Where the program is: beside this program's own file, else the path in the environment
 //! variable `MEDIA_DOWNLOADER_TOOLS` (a `.py` file there is run with `python`, for development).
+// On Windows the recorders and the editor are the app's own (rec/); this helper starts
+// version 6's Python tools elsewhere.
+#![cfg_attr(windows, allow(dead_code))]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -129,18 +129,14 @@ mod tests {
     /// allowed_origins and the host's own caller check are this list.
     #[test]
     fn store_and_unpacked_both_served() {
-        assert_eq!(STORE_ID, "CHROME_STORE_ID_PENDING_xxxxxxxx");
         assert_eq!(UNPACKED_ID, "aobpabibdmgaiiliebemgnbdbboekhdn");
         let ids = chromium_ids();
-        assert!(
-            ids.contains(&UNPACKED_ID) && ids.contains(&STORE_ID),
-            "{ids:?}"
-        );
+        assert!(ids.contains(&UNPACKED_ID), "{ids:?}");
+        // Not listed in the store yet: its placeholder is never served, nor linked.
+        assert_eq!(ids.contains(&STORE_ID), store_id().is_some(), "{ids:?}");
         assert_eq!(
-            store_page().as_deref(),
-            Some(
-                "https://chromewebstore.google.com/detail/media-downloader/CHROME_STORE_ID_PENDING_xxxxxxxx"
-            )
+            store_page(),
+            store_id().map(|id| format!("https://chromewebstore.google.com/detail/media-downloader/{id}"))
         );
     }
 

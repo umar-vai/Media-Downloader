@@ -1157,8 +1157,8 @@ mod tests {
     fn github_addresses() {
         let of = |s: &str| Source::of(&url(s));
         let gh = |tag: Option<&str>| Source::GitHub {
-            owner: "anefzaoui".into(),
-            repo: "mediadownloader".into(),
+            owner: "umar-vai".into(),
+            repo: "Media-Downloader".into(),
             tag: tag.map(str::to_owned),
         };
         assert_eq!(

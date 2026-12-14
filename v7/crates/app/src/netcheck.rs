@@ -1725,7 +1725,7 @@ mod tests {
             block,
             program: program.into(),
         };
-        let path = r"c:\program files\mister download manager\MediaDownloader.exe";
+        let path = r"c:\program files\media downloader\MediaDownloader.exe";
         assert!(blocks_program(&rule(path, true, true, true), exe));
         assert!(!blocks_program(&rule(path, false, true, true), exe));
         assert!(!blocks_program(&rule(path, true, false, true), exe));
