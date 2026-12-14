@@ -13,9 +13,9 @@ use crate::winui::{self, ButtonKind, r};
 
 /// The repository: problem reports, releases, source, licences.
 pub const REPO: &str = "https://github.com/umar-vai/Media-Downloader";
-/// The creator's GitHub Sponsors page: Help → Support MDM, About's last line. The website, the
-/// extension's popup and the repository's Sponsor button (.github/FUNDING.yml) point there too.
-pub const SPONSORS: &str = "https://github.com/sponsors/anefzaoui";
+/// The project Media Downloader 7 is based on (GPL-3.0).
+pub const UPSTREAM: &str = "https://github.com/anefzaoui/misterdownloadmanager"; // md7-keep
+/// The latest release, as GitHub's API gives it.
 pub(crate) const LATEST: &str =
     "https://api.github.com/repos/umar-vai/Media-Downloader/releases/latest";
 /// The repository on GitHub (`owner/name`): its release pages when GitHub's API refuses for its
@@ -116,15 +116,6 @@ pub fn open_privacy() {
 pub fn open_page(doc: &str) {
     if !crate::offscreen() {
         crate::launch::open(page_url(doc, crate::i18n::code()));
-    }
-}
-
-/// Help → Support MDM and About's link: the Sponsors page in the browser. Asked for only: MDM
-/// never brings it up by itself, and never in an off-screen test run (MDM_OFFSCREEN), whose
-/// clicks come from scripts, not from a person at the browser.
-pub fn support() {
-    if !crate::offscreen() {
-        crate::launch::open(SPONSORS);
     }
 }
 
@@ -1119,26 +1110,15 @@ impl About {
                     x += w + 18.0;
                     at
                 };
-                let (home, source, people, credits, privacy) = (
-                    place("Home page"),
+                // Media Downloader: our source, the licences, and the project it is based on
+                // (the GPL's credit); no website, contributors page, privacy page or sponsors.
+                let (source, credits, upstream) = (
                     place("Source code"),
-                    place("Contributors"),
                     place("Licenses and credits"),
-                    // i18n: About's link: the website's privacy policy (what MDM sends and keeps)
-                    place("Privacy policy"),
+                    place("Mister Download Manager"), // md7-keep
                 );
-                if winui::link(ui, &p, home.0, home.1, "Home page", "home") {
-                    open_page("");
-                }
                 if winui::link(ui, &p, source.0, source.1, "Source code", "source") {
                     crate::launch::open(REPO);
-                }
-                // Who sent the pull requests, opened the issues and joined the conversations: the
-                // website builds the list from GitHub at every build, so it is never stale.
-                if winui::link(ui, &p, people.0, people.1, "Contributors", "contributors")
-                    && !crate::offscreen()
-                {
-                    crate::launch::open(contributors_page(crate::i18n::code()));
                 }
                 if winui::link(
                     ui,
@@ -1148,22 +1128,17 @@ impl About {
                     "Licenses and credits",
                     "credits",
                 ) {
-                    crate::launch::open(format!("{REPO}/blob/main/ATTRIBUTION.md"));
+                    crate::launch::open(format!("{REPO}/blob/main/v7/ATTRIBUTION.md"));
                 }
-                if winui::link(ui, &p, privacy.0, privacy.1, "Privacy policy", "privacy") {
-                    open_privacy();
-                }
-                // Its own row under them: the creator's Sponsors page (Help → Support MDM).
-                y += 22.0;
                 if winui::link(
                     ui,
                     &p,
-                    o.x + 80.0,
-                    y,
-                    "Support Media Downloader on GitHub Sponsors",
-                    "support",
+                    upstream.0,
+                    upstream.1,
+                    "Mister Download Manager", // md7-keep
+                    "upstream",
                 ) {
-                    support();
+                    crate::launch::open(UPSTREAM);
                 }
                 // The last row ends above OK (at 204 when it fits as planned).
                 crate::dialogs::grow_px(ui.ctx(), "about", y + 12.0 - (o.y + 194.0));

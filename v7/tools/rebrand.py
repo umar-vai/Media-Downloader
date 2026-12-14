@@ -26,7 +26,7 @@ PLAIN = [
     ("anefzaoui/misterdownloadmanager", OUR_REPO),
     ("https://crash.misterdownloadmanager.com/v1/report", ""),
     ("https://misterdownloadmanager.com", OUR_SITE),
-    ("integration@misterdownloadmanager.com", "integration@mediadownloader.invalid"),
+    ("integration@misterdownloadmanager.com", "media-downloader@umar-vai.github.io"),
     ("misterdownloadmanager.com", "github.com/" + OUR_REPO),
     ("Mister Download Manager", "Media Downloader"),
     ("MisterDownloadManager", "MediaDownloader"),
@@ -34,6 +34,7 @@ PLAIN = [
     ("misterdownloadmanager", "mediadownloader"),
 ]
 
+KEEP = "md7-keep"
 WORD_MDM = re.compile(r"\bMDM\b")
 
 # Rust string literals: raw strings r#"..."#, normal "..." with escapes. Char literals holding a
@@ -66,9 +67,15 @@ def main() -> int:
             text = path.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue
-        new = text
-        for old, rep in PLAIN:
-            new = new.replace(old, rep)
+        lines = text.splitlines(keepends=True)
+        for k, line in enumerate(lines):
+            # The upstream credit (About, NOTICE) names the original project on purpose.
+            if KEEP in line or "Based on Mister Download Manager" in line:
+                continue
+            for old, rep in PLAIN:
+                line = line.replace(old, rep)
+            lines[k] = line
+        new = "".join(lines)
         if path.suffix == ".tsv":
             new = WORD_MDM.sub("Media Downloader", new)
         elif path.suffix == ".rs":

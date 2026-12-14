@@ -13,7 +13,7 @@ here (no Windows on this runner); a file without one fails. MDM's own ffmpeg bui
 (mdm-ffmpeg-*.zip, ffmpeg.yml) aren't MDM's programs and aren't sent to SignPath: not checked.
 That holds for the one the installers and zips bring too (ffmpeg/ffmpeg.zip inside them, #2350):
 a zip, byte for byte the build the signed ffmpeg-builds.txt names, so its programs are signed
-where it is built (anefzaoui/mdm-ffmpeg) or not at all; signing them here would make it another
+where it is built (umar-vai/mdm-ffmpeg) or not at all; signing them here would make it another
 file than the list names.
 
 `--unsigned-ok` is `publish`'s check when the Windows files were built without SignPath: on MDM's

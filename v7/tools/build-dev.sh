@@ -7,5 +7,6 @@ export CARGO_HOME="I:/rust/cargo"
 export CARGO_TARGET_DIR="I:/Midea downloader/v7-target"
 export TMP="I:/rust/tmp" TEMP="I:/rust/tmp"
 export CARGO_NET_GIT_FETCH_WITH_CLI=false
-export PATH="$USERPROFILE/tools/nasm-2.16.03:/c/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin:$PATH"
+export ASM_NASM="C:/Users/umaar/tools/nasm-2.16.03/nasm.exe"
+export PATH="/c/Users/umaar/tools/nasm-2.16.03:/c/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin:$PATH"
 exec cargo build -p mdm-app "$@"

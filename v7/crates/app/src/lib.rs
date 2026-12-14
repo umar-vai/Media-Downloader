@@ -66,6 +66,8 @@ mod netwatch;
 mod options;
 /// Media Downloader's own tools: the recorders and the editor (version 6's, run beside us).
 mod ourtools;
+/// Media Downloader 6's history and settings, brought in once.
+mod v6import;
 mod pacfetch;
 mod palette;
 mod partpack;

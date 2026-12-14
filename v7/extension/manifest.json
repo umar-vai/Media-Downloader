@@ -6,7 +6,7 @@
     "description": "__MSG_description__",
     "homepage_url": "https://github.com/umar-vai/Media-Downloader/",
     "minimum_chrome_version": "109",
-    "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7cH/G9UJ3dVEuG290lFBuVoSaGysWGwchytUKOb3EQAgRyV8AOF7HkzfHZnEtppceD+7E8DrEhn8n5SsC5oEOzSJEo3fd3bL8NtKOaJhso5FfIA4jsp5xBQl1mghJQqQcZuJe5H2atrf64dIJHN1FUEFXrY/vOmOdG7AYntdUmOd6eUJwA+jCvPdQCwOd3IeJ0gJl6exg2xAZeCgB/Ps0mqrApspnuLwpEllaiApMbQOrYh3SeYpI2cfJnHaYWYrSNl7i8Wu8mtNA1nKyKnQxZlOktU4mDtvtSRWdfSCm7rApzKByGbBLqbX+DB3dqxaWFnSb43Aa+hscVvlRhSuLwIDAQAB",
+    "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsDdAg/mt/rTnybqBOmazsTqjb/5hvaigrIN5+hxL4MQAbys+wGZmNr0yeMEVVf5WGYlRlrrVP5+bOmOTqPrGlYLIrpWI98PNz0S4c56dUvx1I2SF8brCmTTvRd3BhqEAfN/PkkLHX1cKzusttdDcTdx5/kMCpoGRRdqKwcgPjwa68Amt28dN45nSapbtvDSBna+0dShOHruYPJJGfqlpsN59ejDdkWBPM+jPx6Y6S3SGMjyMDWSx6JN3ucEforuW4u7BJ5RRaekyftBTPA5DIxNyAZ230DlwKIYnTU5pGnasw1FmMctSbCfkaCe+nvEV/jLFdHAPaCZ10wq6Ro5f7wIDAQAB",
     "permissions": [
         "downloads",
         "contextMenus",

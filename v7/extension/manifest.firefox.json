@@ -7,7 +7,7 @@
     "homepage_url": "https://github.com/umar-vai/Media-Downloader/",
     "browser_specific_settings": {
         "gecko": {
-            "id": "integration@mediadownloader.invalid",
+            "id": "media-downloader@umar-vai.github.io",
             "strict_min_version": "115.0",
             "data_collection_permissions": {
                 "required": [

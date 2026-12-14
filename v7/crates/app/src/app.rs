@@ -574,8 +574,6 @@ enum Cmd {
     /// Downloads → Statistics..., Help → Statistics... (#2434).
     Statistics,
     TellFriend,
-    /// Help → Support MDM: the creator's GitHub Sponsors page in the browser.
-    Support,
     Exit,
     Stop,
     Remove,
@@ -4516,6 +4514,54 @@ impl App {
                 self.netcheck_notice = Some(notice);
             }
         }
+    }
+
+    /// Media Downloader 6's finished downloads and its files at once, brought in once at the
+    /// first start of version 7 (v6import.rs).
+    fn import_v6_once(&mut self) {
+        static TRIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if self.headless || crate::hands_off() || TRIED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let Some(data) = mdm_ipc::data_dir() else {
+            return;
+        };
+        let Some(found) = crate::v6import::pending(&data) else {
+            return;
+        };
+        let mut added = 0;
+        for f in found.finished {
+            let Ok(url) = Url::parse(&f.url) else {
+                continue;
+            };
+            if self.items.iter().any(|i| i.dest == f.file) {
+                continue;
+            }
+            let category = if f.audio { Category::Music } else { Category::Video };
+            let id = self.next_id;
+            self.next_id += 1;
+            let mut item = Item::new(id, url, f.file, category);
+            item.status = Status::Complete;
+            item.size = (f.size > 0).then_some(f.size);
+            item.downloaded = f.size;
+            item.description = f.title;
+            item.page = f.page;
+            item.referer = f.referer;
+            item.added = f.added.clone();
+            item.last_try = f.finished.clone().or(f.added);
+            item.finished = f.finished;
+            item.note(crate::i18n::t("Imported from Media Downloader 6"));
+            self.items.push(item);
+            added += 1;
+        }
+        if let Some(n) = found.files_at_once
+            && let Some(main) = self.queues.first_mut()
+        {
+            main.files_at_once = n;
+        }
+        self.dirty = true;
+        crate::v6import::done(&data, added);
+        tracing::info!("imported {added} finished downloads from Media Downloader 6");
     }
 
     /// The first private-window download's notice (#1581, [`Self::private_added`]): shown
@@ -14258,7 +14304,6 @@ impl App {
                 ));
             }
             Cmd::About => self.about = Some(crate::help::About),
-            Cmd::Support => crate::help::support(),
             // The phone: Android's share sheet with the message.
             #[cfg(target_os = "android")]
             Cmd::TellFriend if phone::active(ctx) => {
@@ -15748,37 +15793,15 @@ impl App {
             // where IDM has "Grabber Help"; "Report a problem" where "Contact IDM Support";
             // Keyboard shortcuts added; no Tip of the Day.
             _ => vec![
-                I("H&elp contents", Cmd::HelpPage("README.md"), true, false),
-                I(
-                    "&Tutorials",
-                    Cmd::HelpPage("README.md#tutorials"),
-                    true,
-                    false,
-                ),
-                I(
-                    "&Scheduler and queues",
-                    Cmd::HelpPage("queues-and-scheduler.md"),
-                    true,
-                    false,
-                ),
-                I("&Video downloads", Cmd::HelpPage("video.md"), true, false),
+                // Media Downloader: no web pages of help (the menu's links went to Mister
+                // Download Manager's site); the shortcuts window stays.
                 I("&Keyboard shortcuts", Cmd::Shortcuts, true, false),
-                Sep,
-                I(
-                    "Media Downloader &Home Page",
-                    Cmd::HelpPage(""),
-                    true,
-                    false,
-                ),
-                I("&Report a problem", Cmd::ReportProblem, true, false),
                 Sep,
                 I("Check for &updates...", Cmd::CheckUpdates, true, false),
                 Sep,
                 I("Stat&istics...", Cmd::Statistics, true, false),
                 I("&About Media Downloader", Cmd::About, true, false),
                 I("Tell a &friend", Cmd::TellFriend, true, false),
-                // MDM's, not IDM's: the creator's GitHub Sponsors page, asked for only.
-                I("Support &Media Downloader", Cmd::Support, true, false),
             ],
         };
         // View → Theme (MDM's, #45), after Always dark; then Draw with (#89, #206), where wgpu is
@@ -22457,6 +22480,7 @@ impl App {
             self.notice = Some((title, text));
         }
         self.show_private_notice();
+        self.import_v6_once();
         crate::crash::step(crate::crash::Step::Limits);
         self.apply_global_limit();
         // MDM's own helpers kept up to date (#1544), a server's too (its image doesn't hold them).

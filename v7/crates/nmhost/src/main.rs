@@ -2146,8 +2146,8 @@ mod tests {
     fn store_and_unpacked_extensions_both_allowed() {
         let manifest = chromium_manifest(&this_program().unwrap());
         for id in [
-            "ejoleppdfgjdndddcjoehopknmlglojp",
-            "oogbclbbninliongijffeeggalppliok",
+            "CHROME_STORE_ID_PENDING_xxxxxxxx",
+            "aobpabibdmgaiiliebemgnbdbboekhdn",
         ] {
             let o = format!("chrome-extension://{id}/");
             assert!(

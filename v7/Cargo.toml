@@ -5,7 +5,7 @@ members = ["crates/*"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.6.0"
+version = "7.0.0"
 edition = "2024"
 rust-version = "1.98"
 license = "GPL-3.0-or-later"
@@ -33,8 +33,8 @@ mdm-torrent = { path = "crates/torrent" }
 mdm-version = { path = "crates/version" }
 
 # storytold craft-libs (D-003), pinned by commit.
-craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "3eb5b528b08211844bc5c95c5a4fd169894d52ff" }
-craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "3eb5b528b08211844bc5c95c5a4fd169894d52ff" }
+craft-atomic = { git = "https://github.com/umar-vai/craft-libs", rev = "3eb5b528b08211844bc5c95c5a4fd169894d52ff" }
+craft-i18n = { git = "https://github.com/umar-vai/craft-libs", rev = "3eb5b528b08211844bc5c95c5a4fd169894d52ff" }
 
 # UI: egui 0.37 on storytold's egui/winit forks, the same commits craft-libs uses (see [patch]).
 # "clipboard": text boxes cut, copy and paste with the system clipboard (without it egui keeps
@@ -50,7 +50,7 @@ skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
 # A font from the system for a script MDM's own font lists don't name (theme.rs, #1125): the
 # system's own choice (DirectWrite, CoreText) through fontique, in the same egui fork; the font
 # files are mapped, not read into memory.
-egui_system_font_provider = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+egui_system_font_provider = { git = "https://github.com/umar-vai/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 dirs = "7.0.0"
 # Gzipped IP blocklists, read to convert them for librqbit (crates/torrent blocklist.rs).
@@ -329,8 +329,8 @@ overflow-checks = false
 # Linux and macOS too (where the macro expands as windows-link's own). CI checks that each pinned
 # commit's crate is the published one (its .crate file's SHA-256 as Cargo.lock had it) with that
 # one change and nothing else (tools/win7/check_windows_link.py, which names the same commits).
-windows-link = { git = "https://github.com/anefzaoui/windows-link.git", rev = "e2d5bea2b4d391d0a430a4fd69c07441c6535126" }
-windows-link-0101 = { git = "https://github.com/anefzaoui/windows-link.git", rev = "0897c4e949e92f18c1419238f69b33a4b3250190", package = "windows-link" }
+windows-link = { git = "https://github.com/umar-vai/windows-link.git", rev = "e2d5bea2b4d391d0a430a4fd69c07441c6535126" }
+windows-link-0101 = { git = "https://github.com/umar-vai/windows-link.git", rev = "0897c4e949e92f18c1419238f69b33a4b3250190", package = "windows-link" }
 # librqbit 9.1.0 with per-torrent rate limits that change while a torrent runs (#39), and a
 # magnet lookup's progress counted (#92), and every socket bound to one address (`bind_ip`,
 # #143), and every HTTP client of a session built through MDM's TLS setup (`configure_http_client`:
@@ -361,37 +361,37 @@ windows-link-0101 = { git = "https://github.com/anefzaoui/windows-link.git", rev
 # 768-bit prime instead of RFC 2409's, which libtorrent-based clients (qBittorrent, Deluge) never
 # answered (#3131).
 # Every crate of that repository from the same commit.
-librqbit = { git = "https://github.com/anefzaoui/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
-librqbit-bencode = { git = "https://github.com/anefzaoui/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
-librqbit-buffers = { git = "https://github.com/anefzaoui/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
-librqbit-clone-to-owned = { git = "https://github.com/anefzaoui/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
-librqbit-core = { git = "https://github.com/anefzaoui/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
-librqbit-dht = { git = "https://github.com/anefzaoui/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
-librqbit-lsd = { git = "https://github.com/anefzaoui/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
-librqbit-peer-protocol = { git = "https://github.com/anefzaoui/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
-librqbit-sha1-wrapper = { git = "https://github.com/anefzaoui/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
-librqbit-tracker-comms = { git = "https://github.com/anefzaoui/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
-librqbit-upnp = { git = "https://github.com/anefzaoui/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
+librqbit = { git = "https://github.com/umar-vai/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
+librqbit-bencode = { git = "https://github.com/umar-vai/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
+librqbit-buffers = { git = "https://github.com/umar-vai/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
+librqbit-clone-to-owned = { git = "https://github.com/umar-vai/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
+librqbit-core = { git = "https://github.com/umar-vai/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
+librqbit-dht = { git = "https://github.com/umar-vai/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
+librqbit-lsd = { git = "https://github.com/umar-vai/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
+librqbit-peer-protocol = { git = "https://github.com/umar-vai/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
+librqbit-sha1-wrapper = { git = "https://github.com/umar-vai/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
+librqbit-tracker-comms = { git = "https://github.com/umar-vai/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
+librqbit-upnp = { git = "https://github.com/umar-vai/rqbit.git", rev = "088b5c987a2ded11c0141cbe806e570d11e90c4f" }
 # librqbit's uTP (#1384) as merged upstream after 0.7.0, until a release has it
 # (ikatson/librqbit-utp#3, #4): on Windows, one packet sent to a closed port (or one oversized
 # datagram) no longer stops uTP for the whole session, and ringbuf 0.5.
-librqbit-utp = { git = "https://github.com/ikatson/librqbit-utp.git", rev = "06e1c53c8df6edb2830d6aab64a6d4bed8479908" }
-ecolor = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-emath = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-epaint = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-epaint_default_fonts = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-egui = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-egui-winit = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-egui_glow = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-egui-wgpu = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-egui_extras = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-eframe = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+librqbit-utp = { git = "https://github.com/umar-vai/librqbit-utp.git", rev = "06e1c53c8df6edb2830d6aab64a6d4bed8479908" }
+ecolor = { git = "https://github.com/umar-vai/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+emath = { git = "https://github.com/umar-vai/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+epaint = { git = "https://github.com/umar-vai/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+epaint_default_fonts = { git = "https://github.com/umar-vai/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+egui = { git = "https://github.com/umar-vai/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+egui-winit = { git = "https://github.com/umar-vai/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+egui_glow = { git = "https://github.com/umar-vai/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+egui-wgpu = { git = "https://github.com/umar-vai/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+egui_extras = { git = "https://github.com/umar-vai/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+eframe = { git = "https://github.com/umar-vai/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
 # winit: storytold's craft fork at a517b38 with one change, from the owner's fork (branch
 # fix/windows-taskbar-created-reentrancy, proposed to storytold/winit's craft/0.30.13): on
 # Windows, `TaskbarCreated` no longer holds the window-state lock across Explorer's COM call,
 # where a second `TaskbarCreated` re-entered and hung the window thread for good (#2728). Back to
 # storytold's commit once craft/0.30.13 has it.
-winit = { git = "https://github.com/anefzaoui/winit.git", rev = "1743232236b0f92a95b87f016f59385e64690e71" }
+winit = { git = "https://github.com/umar-vai/winit.git", rev = "1743232236b0f92a95b87f016f59385e64690e71" }
 # wgpu-hal 30.0.1 (the v30.0.1 release commit) with one change: a window's Direct3D 12 swap chain
 # is made with DXGI_SCALING_NONE instead of STRETCH, so while a dialog resizes, Windows shows the
 # last frame unscaled until one of the new size comes, instead of stretching it (#471, by
@@ -399,12 +399,12 @@ winit = { git = "https://github.com/anefzaoui/winit.git", rev = "1743232236b0f92
 # the same commit, so there is one copy of each (wgpu-hal's own dependencies are paths in it).
 # Drop them when wgpu offers the scaling mode on SurfaceConfiguration (gfx-rs/wgpu#10196) and
 # MDM asks for it there; moving to a wgpu other than 30.0.1 needs the change on that release.
-naga = { git = "https://github.com/anefzaoui/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
-naga-types = { git = "https://github.com/anefzaoui/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
-wgpu = { git = "https://github.com/anefzaoui/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
-wgpu-core = { git = "https://github.com/anefzaoui/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
-wgpu-core-deps-apple = { git = "https://github.com/anefzaoui/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
-wgpu-core-deps-windows-linux-android = { git = "https://github.com/anefzaoui/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
-wgpu-hal = { git = "https://github.com/anefzaoui/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
-wgpu-naga-bridge = { git = "https://github.com/anefzaoui/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
-wgpu-types = { git = "https://github.com/anefzaoui/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
+naga = { git = "https://github.com/umar-vai/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
+naga-types = { git = "https://github.com/umar-vai/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
+wgpu = { git = "https://github.com/umar-vai/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
+wgpu-core = { git = "https://github.com/umar-vai/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
+wgpu-core-deps-apple = { git = "https://github.com/umar-vai/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
+wgpu-core-deps-windows-linux-android = { git = "https://github.com/umar-vai/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
+wgpu-hal = { git = "https://github.com/umar-vai/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
+wgpu-naga-bridge = { git = "https://github.com/umar-vai/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }
+wgpu-types = { git = "https://github.com/umar-vai/wgpu.git", rev = "1c6f336e239ff7bc46b4dec194f1d96d3d4f8e04" }

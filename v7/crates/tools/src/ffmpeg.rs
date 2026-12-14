@@ -3,7 +3,7 @@
 //! x64, ARM64 and 32-bit Windows (`mdm-ffmpeg-<ffmpeg version>-<build date>-<win64|winarm64|win32>.zip`),
 //! and, as a tar.xz, for Linux on x64 and ARM64 (static: any distribution) and macOS 11 and later
 //! on Intel and Apple silicon (`…-<linux-x86_64|linux-aarch64|macos-x86_64|macos-arm64>.tar.xz`,
-//! #2737), built and published by github.com/anefzaoui/mdm-ffmpeg (#2733); on Windows, where the
+//! #2737), built and published by github.com/umar-vai/mdm-ffmpeg (#2733); on Windows, where the
 //! list names none, BtbN's LGPL "shared" build of a stable line
 //! (`…-win64-lgpl-shared-X.Y.zip`, `…-winarm64-…`; none for 32-bit Windows), which MDMs from before
 //! #2316 keep taking. Downloaded on first need, its `bin/` unpacked into `tools/ffmpeg/<version>/`,
@@ -1022,7 +1022,7 @@ mod tests {
     }
 
     /// The list release.yml signs and publishes with each release reads; names MDM's own build
-    /// for each processor MDM installs ffmpeg on, from a release of anefzaoui/mdm-ffmpeg (#2733);
+    /// for each processor MDM installs ffmpeg on, from a release of umar-vai/mdm-ffmpeg (#2733);
     /// and keeps, for MDMs from before their own, an LGPL shared build from a dated release of
     /// BtbN's (whose files stay; its `latest` release's change each day), at an address of GitHub's.
     #[test]
@@ -1042,7 +1042,7 @@ mod tests {
             let build = list.build_for("windows", arch).unwrap();
             assert!(list.own.contains(build), "{arch}: not Media Downloader's own");
             let (repo, tag) = release(build);
-            assert_eq!(repo, "anefzaoui/mdm-ffmpeg");
+            assert_eq!(repo, "umar-vai/mdm-ffmpeg");
             assert_eq!(
                 build.name,
                 format!(
@@ -1463,7 +1463,7 @@ mod tests {
         let files = tempfile::tempdir().unwrap();
         let zip = files.path().join("ffmpeg.zip");
         zip_of(&zip, "the build that came with Media Downloader");
-        let url = "https://github.com/anefzaoui/mdm-ffmpeg/releases/download/9.1-20261207/mdm-ffmpeg-9.1-20261207-win64.zip";
+        let url = "https://github.com/umar-vai/mdm-ffmpeg/releases/download/9.1-20261207/mdm-ffmpeg-9.1-20261207-win64.zip";
         let list = format!(
             "{FORMAT}\nsequence 4\n{}",
             own_line(&zip, "9.1.20261207", url)
@@ -1526,7 +1526,7 @@ mod tests {
         let f = files.path();
         let bundled = f.join("ffmpeg.zip");
         zip_of(&bundled, "the build that came with Media Downloader");
-        let old_url = "https://github.com/anefzaoui/mdm-ffmpeg/releases/download/9.1-20261207/mdm-ffmpeg-9.1-20261207-win64.zip";
+        let old_url = "https://github.com/umar-vai/mdm-ffmpeg/releases/download/9.1-20261207/mdm-ffmpeg-9.1-20261207-win64.zip";
         let built_with = format!(
             "{FORMAT}\nsequence 4\n{}",
             own_line(&bundled, "9.1.20261207", old_url)

@@ -30,7 +30,7 @@ RATINGS_FILE = CONTENT / "ratings.json"
 DOWNLOADS_FILE = CONTENT / "downloads.json"
 STARS_FILE = CONTENT / "stars.json"
 
-CWS_ID = "ejoleppdfgjdndddcjoehopknmlglojp"
+CWS_ID = "CHROME_STORE_ID_PENDING_xxxxxxxx"
 CWS_PAGE = f"https://chromewebstore.google.com/detail/media-downloader/{CWS_ID}?hl=en"
 AMO_API = "https://addons.mozilla.org/api/v5/addons/addon/media-downloader/"
 UA = "mediadownloader-site-build"

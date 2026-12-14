@@ -8,7 +8,7 @@
 //! `mesa` lines: `tools/release/ffmpeg_list.py mesa`), as ffmpeg's do ([`crate::ffmpeg`]): the list
 //! must carry MDM's release key's signature and be no older than the newest one seen here (kept in
 //! `tools/mesa/builds-list.json`). The archive, one per processor, is MDM's own build of Mesa
-//! (anefzaoui/mesa-dist-win: pal1000's mesa-dist-win, MIT, made to build llvmpipe alone for
+//! (umar-vai/mesa-dist-win: pal1000's mesa-dist-win, MIT, made to build llvmpipe alone for
 //! Windows 7 and later; built from Mesa's own MIT code and LLVM's). Any 7z archive the list names
 //! reads, one per processor or one for both (pal1000's, which older lists named). Its files are
 //! unpacked into `tools/mesa/<version>/` only when each one's SHA-256 is the list's, then made
@@ -332,7 +332,7 @@ mod tests {
     fn mesa_lines_that_read_and_that_dont() {
         let s = [1u8; 32];
         let good = line(
-            "https://github.com/anefzaoui/mesa-dist-win/releases/download/mdm-26.3.1-1/mesa-llvmpipe-26.3.1-x64.7z",
+            "https://github.com/umar-vai/mesa-dist-win/releases/download/mdm-26.3.1-1/mesa-llvmpipe-26.3.1-x64.7z",
             &s,
             &[("x64/opengl32.dll", s), ("x64/libgallium_wgl.dll", s)],
         );
@@ -375,7 +375,7 @@ mod tests {
     }
 
     /// The list release.yml signs reads with its Mesa lines: x64's and x86's, each its own archive
-    /// from MDM's own Mesa build's releases on GitHub (anefzaoui/mesa-dist-win), opengl32.dll and
+    /// from MDM's own Mesa build's releases on GitHub (umar-vai/mesa-dist-win), opengl32.dll and
     /// the gallium driver beside it, from that processor's folder.
     #[test]
     fn the_list_a_release_publishes_offers_mesa_on_x64() {
@@ -390,7 +390,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("no Mesa line for {arch}"));
             assert!(
                 b.url.starts_with(
-                    "https://github.com/anefzaoui/mesa-dist-win/releases/download/mdm-"
+                    "https://github.com/umar-vai/mesa-dist-win/releases/download/mdm-"
                 ) && b.url.ends_with(&format!("-{folder}.7z")),
                 "{}",
                 b.url

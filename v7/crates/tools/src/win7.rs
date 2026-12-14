@@ -1,7 +1,7 @@
 //! yt-dlp for Windows 7's build of MDM (docs/windows-7.md), with QuickJS for YouTube. yt-dlp's
 //! own Windows builds no longer start on Windows 7 (since 2024.11.04: Python 3.8, the last Python
 //! for Windows 7, was dropped), so MDM's maintainer builds it for Windows 7 from yt-dlp's source
-//! (anefzaoui/mdm-win7-helpers: PyInstaller on a Python patched for Windows 7, and QuickJS-NG, a
+//! (umar-vai/mdm-win7-helpers: PyInstaller on a Python patched for Windows 7, and QuickJS-NG, a
 //! JavaScript runtime that still runs there, for YouTube's challenges). Those builds aren't signed
 //! by yt-dlp's key, so MDM can't check them the way it checks yt-dlp's own releases.
 //!
@@ -366,7 +366,7 @@ mod tests {
             "2026.12.06",
             "yt-dlp.exe",
             &s,
-            "https://github.com/anefzaoui/mdm-win7-helpers/releases/download/yt-dlp-2026.12.06/yt-dlp.exe",
+            "https://github.com/umar-vai/mdm-win7-helpers/releases/download/yt-dlp-2026.12.06/yt-dlp.exe",
         ))
         .unwrap();
         assert_eq!(
@@ -479,7 +479,7 @@ mod tests {
             for f in &b.files {
                 assert!(
                     f.url.starts_with(
-                        "https://github.com/anefzaoui/mdm-win7-helpers/releases/download/"
+                        "https://github.com/umar-vai/mdm-win7-helpers/releases/download/"
                     ),
                     "{}",
                     f.url

@@ -237,7 +237,7 @@ pub fn ytdlp_asset() -> Option<&'static str> {
 /// single program for that processor. On Windows 7 (`windows7`, [`OS`]), whose Windows builds of
 /// yt-dlp's own need Windows 8 or later since 2024.11.04 (Python 3.8, the last Python for
 /// Windows 7, was dropped: yt-dlp's Changelog.md), the maintainer's builds for Windows 7
-/// (anefzaoui/mdm-win7-helpers), installed only as MDM's signed list names them (`win7`).
+/// (umar-vai/mdm-win7-helpers), installed only as MDM's signed list names them (`win7`).
 fn ytdlp_asset_for(os: &str, arch: &str) -> Option<&'static str> {
     match (os, arch) {
         ("windows", "x86_64") => Some("yt-dlp_win.zip"),

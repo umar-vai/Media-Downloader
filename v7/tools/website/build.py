@@ -60,7 +60,7 @@ REPO = "https://github.com/umar-vai/Media-Downloader"
 AMO = "https://addons.mozilla.org/firefox/addon/media-downloader/"
 # The extension's listing in the Chrome Web Store (crates/ipc/src/extension.rs STORE_ID), for
 # Chrome, Edge, Brave, Opera and Vivaldi: {{CWS}} in pages; <!--@stores--> is both buttons.
-CWS = "https://chromewebstore.google.com/detail/media-downloader/ejoleppdfgjdndddcjoehopknmlglojp"
+CWS = "https://chromewebstore.google.com/detail/media-downloader/CHROME_STORE_ID_PENDING_xxxxxxxx"
 # The creator's GitHub Sponsors page: the header, the footer and the home page's Support MDM
 # (the app's Help menu and About, the extension's popup and .github/FUNDING.yml point there too).
 SPONSORS = "https://github.com/sponsors/anefzaoui"

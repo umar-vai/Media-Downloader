@@ -7209,7 +7209,7 @@ const MP4 = (() => {
   const ctx = { chrome: { i18n: { getMessage, getUILanguage: () => "en-US" } }, console: quietConsole, URL };
   vm.runInNewContext(readText("../../extension/popup-ui.js"), ctx);
   const AMO = "https://addons.mozilla.org/firefox/addon/media-downloader/";
-  const CWS = "https://chromewebstore.google.com/detail/media-downloader/ejoleppdfgjdndddcjoehopknmlglojp";
+  const CWS = "https://chromewebstore.google.com/detail/media-downloader/CHROME_STORE_ID_PENDING_xxxxxxxx";
   const note = (installType, firefox) => JSON.parse(JSON.stringify(ctx.installNote({ installType }, firefox)));
   assert.deepEqual(note("development", false), {
     text: "This copy was loaded by hand and won't update itself.",

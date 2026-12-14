@@ -522,7 +522,7 @@ async function copyText(text) {
 // The add-on's pages in the browsers' stores (the README's and the website's): the copy there is
 // signed, stays after a restart and the browser keeps it up to date.
 const STORE_FIREFOX = "https://addons.mozilla.org/firefox/addon/media-downloader/";
-const STORE_CHROME = "https://chromewebstore.google.com/detail/media-downloader/ejoleppdfgjdndddcjoehopknmlglojp";
+const STORE_CHROME = "https://chromewebstore.google.com/detail/media-downloader/CHROME_STORE_ID_PENDING_xxxxxxxx";
 
 // What the popup says about how this copy was installed (#1613), from management.getSelf()'s
 // `installType` (it needs no "management" permission, in Chromium or Firefox). Only a copy loaded

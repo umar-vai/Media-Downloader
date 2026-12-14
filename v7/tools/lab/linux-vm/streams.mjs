@@ -13,7 +13,7 @@ import { spawn, execFileSync } from "node:child_process";
 const xpi = path.resolve(process.argv[2]);
 const LAB = process.argv[3] || "http://127.0.0.1:8097";
 const KINDS = (process.argv[4] || "hls:/hls/master.m3u8,dash:/dash/manifest.mpd").split(",").map((k) => k.split(":"));
-const ID = "integration@mediadownloader.invalid";
+const ID = "media-downloader@umar-vai.github.io";
 const UUID = "5d0c3b8e-7a51-4c1e-9f0a-38e2c4a1d7b6";
 const NL = String.fromCharCode(10);
 const NUL = String.fromCharCode(0);

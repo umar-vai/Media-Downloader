@@ -3,14 +3,14 @@ software renderer it offers where no graphics card draws (crates/tools/src/mesa.
 of the yt-dlp (with QuickJS) its Windows 7 build installs (crates/tools/src/win7.rs).
 
 MDM installs its own ffmpeg build (#2316, the list's `own` lines: built from FFmpeg's signed
-release source with only what MDM uses, and published, by github.com/anefzaoui/mdm-ffmpeg), and
+release source with only what MDM uses, and published, by github.com/umar-vai/mdm-ffmpeg), and
 MDMs from before it BtbN's builds (github.com/BtbN/FFmpeg-Builds, the `build` lines), but only
 when the zip's SHA-256 is in this list, signed with MDM's release key. Nothing a release says is
 trusted on its own: the list is made from builds downloaded (or built) and hashed here. Mesa's llvmpipe the
-same way, from MDM's own build of it (github.com/anefzaoui/mesa-dist-win: pal1000's mesa-dist-win,
+same way, from MDM's own build of it (github.com/umar-vai/mesa-dist-win: pal1000's mesa-dist-win,
 MIT, made to build llvmpipe alone, one archive per processor): each archive's SHA-256 and size,
 and the SHA-256 of each file MDM takes from it. Windows 7's yt-dlp the same way, from the
-maintainer's own builds for Windows 7 (github.com/anefzaoui/mdm-win7-helpers): yt-dlp's own
+maintainer's own builds for Windows 7 (github.com/umar-vai/mdm-win7-helpers): yt-dlp's own
 Windows builds no longer start there, and those aren't signed by yt-dlp's key, so MDM takes them
 only as this list names them.
 
@@ -39,7 +39,7 @@ mesa TAG   Downloads, from MDM's Mesa build's release TAG (mdm-<Mesa version>-<b
            (its ffmpeg lines kept). MDM offers what these lines name: a new Mesa is a new list,
            nothing in MDM itself.
 ytdlp-win7 TAG
-           Downloads anefzaoui/mdm-win7-helpers' release TAG (yt-dlp-<version>; a nightly,
+           Downloads umar-vai/mdm-win7-helpers' release TAG (yt-dlp-<version>; a nightly,
            yt-dlp-nightly-<version>, only with --pre-release): each program file it has (.exe,
            .dll; `<name>_x86.<ext>` is 32-bit Windows' `<name>.<ext>`, the others 64-bit's), each
            checked against the release's SHA256SUMS.txt, GitHub's own digest and size, and GitHub's
@@ -49,7 +49,7 @@ ytdlp-win7 TAG
            qjs.exe, QuickJS-NG for YouTube, and whatever else the release brings, all installed
            side by side), with a new sequence number (the other lines kept). A new release of it
            is a new list, nothing in MDM itself: run it again.
-own TAG    The list's `own` lines, for MDM's own ffmpeg: anefzaoui/mdm-ffmpeg's release TAG
+own TAG    The list's `own` lines, for MDM's own ffmpeg: umar-vai/mdm-ffmpeg's release TAG
            (<ffmpeg major.minor>-<build>, 9.1-20261207), each of its archives (Windows' zips,
            mdm-ffmpeg-<version>-<build>-<win64|winarm64|win32>.zip, and Linux's and macOS's
            tar.xz, ...-<linux-x86_64|linux-aarch64|macos-x86_64|macos-arm64>.tar.xz) downloaded and checked
@@ -101,7 +101,7 @@ FORMAT = "mdm-ffmpeg-builds 1"
 # under its `name`. `windows7` is the system MDM's Windows 7 build takes helpers for
 # (crates/tools/src/lib.rs's OS). A kind of line MDMs from before it pass over: the list's format
 # stays `mdm-ffmpeg-builds 1`, which every MDM that reads the list reads.
-WIN7_REPO = "anefzaoui/mdm-win7-helpers"
+WIN7_REPO = "umar-vai/mdm-win7-helpers"
 WIN7_TOOL = "yt-dlp"
 WIN7_OS = "windows7"
 # The files of a release that aren't programs: checked by SHA256SUMS.txt, not installed.
@@ -117,12 +117,12 @@ OWN_BUILDS = [("windows", "x86_64", "win64"), ("windows", "aarch64", "winarm64")
               ("macos", "aarch64", "macos-arm64")]
 MDM_REPO = "umar-vai/Media-Downloader"
 # MDM's own ffmpeg builds (`own` lines): built and published there.
-OWN_REPO = "anefzaoui/mdm-ffmpeg"
+OWN_REPO = "umar-vai/mdm-ffmpeg"
 AGENT = "mdm-ffmpeg-list"
 # MDM's own build of Mesa's llvmpipe: pal1000's mesa-dist-win (MIT, its credit kept), made to
 # build llvmpipe alone, for Windows 7 and later, one archive per processor
 # (mesa-llvmpipe-<version>-<x64|x86>.7z, with Mesa's, LLVM's and mesa-dist-win's licences in it).
-MESA_REPO = "anefzaoui/mesa-dist-win"
+MESA_REPO = "umar-vai/mesa-dist-win"
 # (system, processor) as Rust names them, the archive's name for it, and the files MDM takes from
 # that archive, opengl32.dll first (the one MDM loads; the other sits beside it). No ARM64 build.
 # The 32-bit one is for the 32-bit builds, Windows 7's above all (#2651: OpenGL is its only way to
@@ -133,7 +133,7 @@ MESA_BUILDS = [
 ]
 HEADER = (
     "# The ffmpeg builds Media Downloader installs: its own (`own` lines, built by\n"
-    "# github.com/anefzaoui/mdm-ffmpeg), else BtbN's LGPL shared builds (`build` lines, what\n"
+    "# github.com/umar-vai/mdm-ffmpeg), else BtbN's LGPL shared builds (`build` lines, what\n"
     "# MDMs from before their own take), each hashed by tools/release/ffmpeg_list.py. MDM installs one\n"
     "# only when this list carries MDM's release key's signature (ffmpeg-builds.txt.sig) and\n"
     "# the zip's SHA-256 is the one below, and never takes a list older than one it has seen.\n"

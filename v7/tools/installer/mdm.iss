@@ -35,13 +35,20 @@
 ; MDM's own ffmpeg for the processor (#2350): the zip tools/release/ffmpeg-builds.txt names, as
 ; build.ps1 downloaded and checked it (/DFfmpeg=...). MDM places it as its own copy at its first
 ; start (crates/tools/src/ffmpeg.rs BUNDLED); the uninstaller removes it with the programs.
+; Media Downloader's recorders and editor (MediaDownloaderTools.exe, built from
+; desktop_downloader/tools_launcher.py by PyInstaller): /DTools=<its path>.
+#ifndef Tools
+  #error Tools is not set: pass /DTools=<path of MediaDownloaderTools.exe>
+#endif
 #ifndef Ffmpeg
   #error Ffmpeg is not set: build with tools/installer/build.ps1 (it downloads the build)
 #endif
 
 [Setup]
 ; Never change AppId: upgrades and the uninstaller find the installation by it.
-AppId={{667DB4D8-32C2-4487-A0E5-5825BF29778C}
+; Media Downloader 6's AppId: version 7 installs over version 6 and takes its place in
+; Apps & features (never Mister Download Manager's, which would replace that program).
+AppId={{A3DF9218-6BB4-4E3D-B8AA-4EB88F3B5B10}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
@@ -165,7 +172,17 @@ Name: "torrents"; Description: "{cm:TaskTorrents}"
 Name: "startup"; Description: "{cm:TaskStartup}"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:TaskGroupOther}"; Flags: unchecked
 
+[InstallDelete]
+; What version 6 (Python) left in the same folder; its settings and history stay in
+; %APPDATA%\MediaDownloader, where version 7 imports them from at its first start.
+Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\native_desktop"
+Type: files; Name: "{app}\MediaDownloaderUpdater.exe"
+Type: files; Name: "{app}\mpv.exe"
+
 [Files]
+Source: "{#Tools}"; DestDir: "{app}"; DestName: "MediaDownloaderTools.exe"; Flags: ignoreversion
+Source: "{#Root}\NOTICE-v7.md"; DestDir: "{app}"; DestName: "NOTICE.txt"; Flags: ignoreversion
 Source: "{#Bin}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion {#SignFlag}
 Source: "{#Bin}\{#HostExe}"; DestDir: "{app}"; Flags: ignoreversion {#SignFlag}
 Source: "{#Bin}\mediadownloader-cli.exe"; DestDir: "{app}"; Flags: ignoreversion {#SignFlag}

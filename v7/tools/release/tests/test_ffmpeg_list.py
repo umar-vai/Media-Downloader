@@ -42,7 +42,7 @@ class KeptLines(unittest.TestCase):
         text = (
             "# header\n"
             "# From BtbN/FFmpeg-Builds, release autobuild-2026-10-31-12-59.\n"
-            "# Windows 7's yt-dlp from anefzaoui/mdm-win7-helpers, release yt-dlp-2026.12.06.\n"
+            "# Windows 7's yt-dlp from umar-vai/mdm-win7-helpers, release yt-dlp-2026.12.06.\n"
             "mdm-ffmpeg-builds 1\n"
             "sequence 1\n"
             "build windows x86_64 9.0.20261031 aa https://x/a.zip\n"
@@ -59,7 +59,7 @@ class KeptLines(unittest.TestCase):
             again = path.read_text(encoding="ascii")
             self.assertIn("sequence 2\n", again)
             self.assertIn("helper yt-dlp windows7 x86 2026.12.06 qjs.exe cc 6 https://x/qjs_x86.exe\n", again)
-            self.assertIn("# Windows 7's yt-dlp from anefzaoui/mdm-win7-helpers", again)
+            self.assertIn("# Windows 7's yt-dlp from umar-vai/mdm-win7-helpers", again)
             self.assertTrue(again.index("sequence 2") < again.index("helper yt-dlp"))
 
     def test_the_committed_list_names_windows_7s_ytdlp(self):
