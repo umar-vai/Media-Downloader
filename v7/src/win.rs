@@ -78,12 +78,42 @@ pub fn open_with(path: &Path) {
         .spawn();
 }
 
-/// Explorer with the file selected.
+/// Explorer at the file's own folder, the file selected. Uses the shell's own call
+/// (SHOpenFolderAndSelectItems): `explorer /select,"..."` given as one quoted argument is
+/// misread by Explorer when the path has spaces, and it opened Documents instead.
 pub fn show_in_folder(path: &Path) {
-    if path.exists() {
-        let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", path.display())).spawn();
-    } else if let Some(dir) = path.parent() {
-        let _ = std::process::Command::new("explorer.exe").arg(dir).spawn();
+    let target = crate::util::existing_file(path);
+    let path = target.unwrap_or_else(|| path.to_path_buf());
+    std::thread::spawn(move || {
+        if path.exists() && select_in_explorer(&path) {
+            return;
+        }
+        let dir = if path.is_dir() { Some(path.as_path()) } else { path.parent() };
+        if let Some(dir) = dir.filter(|d| d.is_dir()) {
+            let _ = shell_open("open", &dir.display().to_string(), "");
+        }
+    });
+}
+
+fn select_in_explorer(path: &Path) -> bool {
+    use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    use windows_sys::Win32::UI::Shell::Common::ITEMIDLIST;
+    // The shell wants a plain path: no \\?\ prefix.
+    let plain = path.display().to_string();
+    let plain = plain.strip_prefix(r"\\?\").unwrap_or(&plain).to_string();
+    let w = wide(&plain);
+    unsafe {
+        let com = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+        let mut ok = SHParseDisplayName(w.as_ptr(), std::ptr::null_mut(), &mut pidl, 0, std::ptr::null_mut()) >= 0 && !pidl.is_null();
+        if ok {
+            ok = SHOpenFolderAndSelectItems(pidl, 0, std::ptr::null(), 0) >= 0;
+            ILFree(pidl);
+        }
+        if com >= 0 {
+            CoUninitialize();
+        }
+        ok
     }
 }
 
@@ -518,4 +548,17 @@ unsafe fn bitmap_rgba(bitmap: windows_sys::Win32::Graphics::Gdi::HBITMAP) -> Opt
         }
         Some((w as u32, h as u32, px))
     }
+}
+
+/// Windows' "Choose your app mode": true when it is Dark.
+pub fn apps_use_dark_theme() -> bool {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let name = wide("AppsUseLightTheme");
+    let mut value: u32 = 1;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut value as *mut u32 as *mut _, &mut size)
+    };
+    r == 0 && value == 0
 }

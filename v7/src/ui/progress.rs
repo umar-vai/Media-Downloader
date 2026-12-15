@@ -241,10 +241,10 @@ fn segment_bar(p: &egui::Painter, rc: Rect, total: Option<u64>, drawn: &[(u64, f
 
 /// The connections' table: N., Downloaded, Info.
 fn connections(ui: &mut egui::Ui, p: &egui::Painter, rc: Rect, l: &Live) {
-    p.rect_filled(rc, CornerRadius::ZERO, Color32::WHITE);
-    p.rect_stroke(rc, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::from_gray(0xc8)), StrokeKind::Inside);
+    p.rect_filled(rc, CornerRadius::ZERO, winui::FIELD());
+    p.rect_stroke(rc, CornerRadius::ZERO, Stroke::new(1.0_f32, winui::pal().border), StrokeKind::Inside);
     let head = Rect::from_min_size(rc.min, vec2(rc.width(), 20.0));
-    winui::gradient_rect(p, head.shrink(1.0), Color32::WHITE, Color32::from_rgb(0xf0, 0xf0, 0xf0));
+    winui::gradient_rect(p, head.shrink(1.0), winui::pal().header_top, winui::pal().header_bottom);
     let cols = [(6.0, "N."), (50.0, "Downloaded"), (170.0, "Info")];
     for (x, t) in cols {
         p.text(pos2(rc.min.x + x, head.center().y), Align2::LEFT_CENTER, t, winui::font(), winui::TEXT());

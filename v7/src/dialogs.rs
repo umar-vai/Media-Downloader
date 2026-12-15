@@ -85,6 +85,7 @@ pub fn window_ex<T>(
     }
     let mut out = Outcome::Open;
     ctx.show_viewport_immediate(vid, builder, |ctx, _class| {
+        crate::ui::theme::title_bar(ctx);
         if ctx.input(|i| i.viewport().close_requested()) {
             out = Outcome::Closed;
         }
@@ -121,6 +122,7 @@ pub fn sizable_window<T>(
         .with_icon(app_icon());
     let mut out = Outcome::Open;
     ctx.show_viewport_immediate(vid, builder, |ctx, _class| {
+        crate::ui::theme::title_bar(ctx);
         if ctx.input(|i| i.viewport().close_requested()) {
             out = Outcome::Closed;
         }

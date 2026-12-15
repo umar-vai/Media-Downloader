@@ -60,8 +60,28 @@ fn base_args(item: &Item, url: &str) -> Vec<String> {
     a
 }
 
-/// Read a page: its title, qualities and size (`yt-dlp -J`).
+/// yt-dlp read the page but found no video in it: often a matter of the sign-in.
+pub fn formats_missing(e: &str) -> bool {
+    let e = e.to_lowercase();
+    ["no video formats", "empty media response", "requested format is not available", "only images are available", "no video could be found", "sign in to confirm"]
+        .iter()
+        .any(|m| e.contains(m))
+}
+
+/// Read a page: its title, qualities and size (`yt-dlp -J`). With the browser's cookies first;
+/// when that finds no video, without them (public posts read fine that way).
 pub fn analyze(item: &Item, url: &str) -> Result<Info, String> {
+    match analyze_once(item, url) {
+        Err(e) if formats_missing(&e) && !item.cookie_file.is_empty() => {
+            let mut plain = item.clone();
+            plain.cookie_file.clear();
+            analyze_once(&plain, url).map_err(|e2| if formats_missing(&e2) { e } else { e2 })
+        }
+        other => other,
+    }
+}
+
+fn analyze_once(item: &Item, url: &str) -> Result<Info, String> {
     let exe = tools::ytdlp(&|_| {})?;
     let mut c = command(&exe);
     c.args(base_args(item, url)).arg("-J").arg("--flat-playlist").arg("--").arg(url);
@@ -204,6 +224,14 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
         }
         set(live, |l| l.stage = "No data for a while: trying again...".into());
         r = download_from(req, &req.item.url, live, stop);
+    }
+    // A signed-in session can get a page with no video (Instagram's "No video formats found",
+    // YouTube's sign-in checks) where the public page has it: once more without the cookies.
+    if matches!(&r, Err(e) if formats_missing(e)) && !stopped(stop) && !req.item.cookie_file.is_empty() {
+        set(live, |l| l.stage = "Trying again without the browser's sign-in...".into());
+        let mut plain = req.clone();
+        plain.item.cookie_file.clear();
+        r = download_from(&plain, &plain.item.url, live, stop);
     }
     match r {
         Err(e) if !stopped(stop) && !req.item.fallback_url.is_empty() && e != super::STOPPED => {

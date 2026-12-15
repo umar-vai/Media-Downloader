@@ -7,7 +7,7 @@ use crate::app::App;
 use crate::icons::Icon;
 use crate::model::{Item, Kind, Status};
 use crate::util::{self, Category};
-use crate::winui;
+use crate::winui::{self, ButtonKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Filter {
@@ -45,6 +45,8 @@ pub struct MainState {
     pub filter: Filter,
     sort: (Col, bool),
     pub search: String,
+    /// The search bar (Ctrl+F) is shown.
+    pub search_open: bool,
     widths: Vec<f32>,
     pub show_categories: bool,
     dragging_out: bool,
@@ -58,6 +60,7 @@ impl Default for MainState {
             filter: Filter::All,
             sort: (Col::Date, false),
             search: String::new(),
+            search_open: false,
             widths: COLS.iter().map(|c| c.2).collect(),
             show_categories: true,
             dragging_out: false,
@@ -103,12 +106,13 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     menu(app, ctx);
     toolbar(app, ctx);
     status_bar(app, ctx);
+    search_bar(app, ctx);
     if app.main.show_categories {
         egui::SidePanel::left("categories")
             .resizable(true)
             .default_width(app.settings.sidebar_width)
             .width_range(130.0..=320.0)
-            .frame(egui::Frame::NONE.fill(Color32::WHITE).stroke(Stroke::new(1.0_f32, Color32::from_gray(0xd0))))
+            .frame(egui::Frame::NONE.fill(winui::pal().list).stroke(Stroke::new(1.0_f32, winui::pal().border_soft)))
             .show(ctx, |ui| {
                 categories(app, ui);
                 app.settings.sidebar_width = ui.max_rect().width();
@@ -119,7 +123,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             .resizable(true)
             .default_width(app.settings.preview_width)
             .width_range(200.0..=520.0)
-            .frame(egui::Frame::NONE.fill(Color32::WHITE).stroke(Stroke::new(1.0_f32, Color32::from_gray(0xd0))))
+            .frame(egui::Frame::NONE.fill(winui::pal().list).stroke(Stroke::new(1.0_f32, winui::pal().border_soft)))
             .show(ctx, |ui| {
                 let picked = selected_items(app);
                 let speed = match picked.as_slice() {
@@ -131,7 +135,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             });
     }
     egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(Color32::WHITE).stroke(Stroke::new(1.0_f32, Color32::from_gray(0xd0))))
+        .frame(egui::Frame::NONE.fill(winui::pal().list).stroke(Stroke::new(1.0_f32, winui::pal().border_soft)))
         .show(ctx, |ui| table(app, ui));
 }
 
@@ -173,8 +177,38 @@ fn keys(app: &mut App, ctx: &egui::Context) {
         app.changed();
     }
     if pressed(Modifiers::COMMAND, Key::F) {
-        ctx.memory_mut(|m| m.request_focus(egui::Id::new("search")));
+        app.main.search_open = true;
+        ctx.memory_mut(|m| m.request_focus(egui::Id::new(("field", "search"))));
     }
+}
+
+/// Ctrl+F: a search bar over the list (the toolbar's corner has the Updates button).
+fn search_bar(app: &mut App, ctx: &egui::Context) {
+    if !app.main.search_open && app.main.search.is_empty() {
+        return;
+    }
+    egui::TopBottomPanel::top("search")
+        .exact_height(32.0)
+        .frame(egui::Frame::NONE.fill(winui::BG()).stroke(Stroke::new(1.0_f32, winui::pal().border_soft)))
+        .show(ctx, |ui| {
+            let o = ui.max_rect().min;
+            let w = ui.max_rect().width();
+            let p = ui.painter().clone();
+            winui::text(&p, o.x + 10.0, o.y + 20.0, "Search", winui::TEXT());
+            let rc = winui::r(o, 62.0, 4.0, (w - 160.0).clamp(120.0, 420.0), 24.0);
+            let mut s = std::mem::take(&mut app.main.search);
+            let resp = winui::text_field(ui, rc, &mut s, "search", true);
+            if s.is_empty() && !resp.has_focus() {
+                p.text(pos2(rc.min.x + 6.0, rc.center().y), Align2::LEFT_CENTER, "Name or address (Ctrl+F)", winui::font(), winui::pal().placeholder);
+            }
+            let close = winui::button(ui, winui::r(o, rc.max.x - o.x + 8.0, 4.0, 70.0, 24.0), "Close", ButtonKind::Normal, false, None);
+            let escape = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+            if close.clicked() || escape {
+                s.clear();
+                app.main.search_open = false;
+            }
+            app.main.search = s;
+        });
 }
 
 fn ask_delete(app: &mut App) {
@@ -206,7 +240,7 @@ fn copy_files(app: &App) {
 
 fn menu(app: &mut App, ctx: &egui::Context) {
     egui::TopBottomPanel::top("menu")
-        .frame(egui::Frame::NONE.fill(Color32::WHITE).inner_margin(egui::Margin::symmetric(4, 2)))
+        .frame(egui::Frame::NONE.fill(winui::pal().list).inner_margin(egui::Margin::symmetric(4, 2)))
         .show(ctx, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 let sel = selected_items(app);
@@ -295,13 +329,6 @@ fn menu(app: &mut App, ctx: &egui::Context) {
                         app.about = true;
                     }
                 });
-                if let Some(v) = app.update.available() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(egui::Button::new(egui::RichText::new(format!("Update to {v}")).color(Color32::WHITE)).fill(winui::ACCENT())).clicked() {
-                            app.about = true;
-                        }
-                    });
-                }
             });
         });
 }
@@ -342,7 +369,7 @@ fn file_menu(app: &mut App, ui: &mut Ui, sel: &[Item]) {
 fn toolbar(app: &mut App, ctx: &egui::Context) {
     egui::TopBottomPanel::top("toolbar")
         .exact_height(66.0)
-        .frame(egui::Frame::NONE.fill(Color32::from_rgb(0xf7, 0xf9, 0xfc)).stroke(Stroke::new(1.0_f32, Color32::from_gray(0xdc))))
+        .frame(egui::Frame::NONE.fill(winui::pal().sidebar).stroke(Stroke::new(1.0_f32, winui::pal().border_soft)))
         .show(ctx, |ui| {
             let sel = selected_items(app);
             let can_resume = sel.iter().any(|i| matches!(i.status, Status::Paused | Status::Failed));
@@ -357,13 +384,13 @@ fn toolbar(app: &mut App, ctx: &egui::Context) {
                 let resp = ui.interact(rc, ui.id().with(("tb", label)), if enabled { Sense::click() } else { Sense::hover() });
                 let p = ui.painter();
                 if enabled && resp.hovered() {
-                    let fill = if resp.is_pointer_button_down_on() { Color32::from_rgb(0xcc, 0xe8, 0xff) } else { Color32::from_rgb(0xe5, 0xf3, 0xff) };
+                    let fill = if resp.is_pointer_button_down_on() { winui::pal().hover_strong } else { winui::pal().hover };
                     p.rect_filled(rc, CornerRadius::same(4), fill);
-                    p.rect_stroke(rc, CornerRadius::same(4), Stroke::new(1.0_f32, Color32::from_rgb(0xcc, 0xe8, 0xff)), StrokeKind::Inside);
+                    p.rect_stroke(rc, CornerRadius::same(4), Stroke::new(1.0_f32, winui::pal().hover_strong), StrokeKind::Inside);
                 }
                 let img = Rect::from_center_size(pos2(rc.center().x, rc.min.y + 20.0), vec2(30.0, 30.0));
                 icon.image(enabled).paint_at(ui, img);
-                let ink = if enabled { winui::TEXT() } else { Color32::from_gray(0xa0) };
+                let ink = if enabled { winui::TEXT() } else { winui::pal().disabled };
                 ui.painter().text(pos2(rc.center().x, rc.max.y - 8.0), Align2::CENTER_BOTTOM, label, winui::font(), ink);
                 let resp = resp.on_hover_text(tip);
                 enabled && resp.clicked()
@@ -412,17 +439,50 @@ fn toolbar(app: &mut App, ctx: &egui::Context) {
             if btn(ui, Icon::Browser, "Browsers", true, "Add the Download button to your browser") {
                 app.browser_help = Some(super::browser::BrowserHelp::default());
             }
-            // Search, on the right.
-            let right = ui.max_rect().max.x - 8.0;
-            let w = 200.0_f32.min(right - x - 8.0);
-            if w > 80.0 {
-                let rc = Rect::from_min_size(pos2(right - w, y + 18.0), vec2(w, 24.0));
-                let mut s = std::mem::take(&mut app.main.search);
-                let resp = winui::text_field(ui, rc, &mut s, "search", true);
-                if s.is_empty() && !resp.has_focus() {
-                    ui.painter().text(pos2(rc.min.x + 6.0, rc.center().y), Align2::LEFT_CENTER, "Search (Ctrl+F)", winui::font(), Color32::from_gray(0x99));
+            // Updates, on the right (version 6's button): it checks by itself, turns to the
+            // accent colour when a new version is out, and opens the update window.
+            let state = app.update.get();
+            let (label, tip, ready) = match &state {
+                crate::update::State::Available { version, .. } => (format!("Update to {version}"), format!("Media Downloader {version} is out: click to download and install it"), true),
+                crate::update::State::Checking => ("Checking...".to_string(), "Looking for a new version".to_string(), false),
+                crate::update::State::Downloading(_) => ("Downloading...".to_string(), "The update is downloading".to_string(), false),
+                crate::update::State::Installing => ("Installing...".to_string(), "The app restarts in a moment".to_string(), false),
+                crate::update::State::UpToDate => ("Updates".to_string(), format!("Media Downloader {} is the newest version", crate::VERSION), false),
+                crate::update::State::Failed(e) => ("Updates".to_string(), format!("The last check failed: {e}"), false),
+                crate::update::State::Idle => ("Updates".to_string(), "Check for a new version".to_string(), false),
+            };
+            let right = ui.max_rect().max.x - 6.0;
+            let w = (winui::text_width(ui.painter(), &label) + 22.0).max(72.0);
+            if right - w > x + 4.0 {
+                let rc = Rect::from_min_size(pos2(right - w, y), vec2(w, 60.0));
+                let resp = ui.interact(rc, ui.id().with("tb-updates"), Sense::click());
+                let p = ui.painter();
+                let pal = winui::pal();
+                if ready {
+                    let face = if resp.is_pointer_button_down_on() { pal.accent_down } else if resp.hovered() { pal.accent_hot } else { pal.accent };
+                    p.rect_filled(rc, CornerRadius::same(4), face);
+                } else if resp.hovered() {
+                    let fill = if resp.is_pointer_button_down_on() { pal.hover_strong } else { pal.hover };
+                    p.rect_filled(rc, CornerRadius::same(4), fill);
+                    p.rect_stroke(rc, CornerRadius::same(4), Stroke::new(1.0_f32, pal.hover_strong), StrokeKind::Inside);
                 }
-                app.main.search = s;
+                let img = Rect::from_center_size(pos2(rc.center().x, rc.min.y + 20.0), vec2(30.0, 30.0));
+                Icon::Update.image(true).paint_at(ui, img);
+                if ready {
+                    // A dot on the icon, as an unread badge.
+                    let t = ui.input(|i| i.time);
+                    let r = 4.0 + 1.0 * ((t * 3.0).sin() as f32 + 1.0) / 2.0;
+                    p.circle_filled(img.right_top() + vec2(-2.0, 3.0), r, pal.error);
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
+                }
+                let ink = if ready { pal.on_accent } else { winui::TEXT() };
+                p.text(pos2(rc.center().x, rc.max.y - 8.0), Align2::CENTER_BOTTOM, &label, winui::font(), ink);
+                if resp.on_hover_text(tip).clicked() {
+                    if !ready && !matches!(state, crate::update::State::Checking | crate::update::State::Downloading(_) | crate::update::State::Installing) {
+                        app.update.check(true);
+                    }
+                    app.about = true;
+                }
             }
         });
 }
@@ -430,7 +490,7 @@ fn toolbar(app: &mut App, ctx: &egui::Context) {
 fn status_bar(app: &mut App, ctx: &egui::Context) {
     egui::TopBottomPanel::bottom("status")
         .exact_height(24.0)
-        .frame(egui::Frame::NONE.fill(Color32::from_rgb(0xf0, 0xf0, 0xf0)).inner_margin(egui::Margin::symmetric(8, 3)))
+        .frame(egui::Frame::NONE.fill(winui::BG()).inner_margin(egui::Margin::symmetric(8, 3)))
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
                 let total = app.list.items.len();
@@ -456,7 +516,7 @@ fn status_bar(app: &mut App, ctx: &egui::Context) {
                     } else if on {
                         (winui::SUCCESS(), "Browser connected")
                     } else {
-                        (Color32::from_gray(0x99), "Browser: waiting for the extension")
+                        (winui::pal().placeholder, "Browser: waiting for the extension")
                     };
                     let r = ui.label(text).on_hover_text("Click Browsers on the toolbar to add the Download button to your browser");
                     let c = pos2(r.rect.min.x - 8.0, r.rect.center().y);
@@ -493,9 +553,9 @@ fn categories(app: &mut App, ui: &mut Ui) {
         let on = app.main.filter == f;
         let p = ui.painter();
         if on {
-            p.rect_filled(rc.shrink2(vec2(4.0, 1.0)), CornerRadius::same(4), Color32::from_rgb(0xcc, 0xe4, 0xf7));
+            p.rect_filled(rc.shrink2(vec2(4.0, 1.0)), CornerRadius::same(4), winui::pal().select);
         } else if resp.hovered() {
-            p.rect_filled(rc.shrink2(vec2(4.0, 1.0)), CornerRadius::same(4), Color32::from_rgb(0xe5, 0xf3, 0xff));
+            p.rect_filled(rc.shrink2(vec2(4.0, 1.0)), CornerRadius::same(4), winui::pal().hover);
         }
         icon.image(true).paint_at(ui, Rect::from_min_size(pos2(rc.min.x + 10.0 + indent, rc.center().y - 8.0), vec2(16.0, 16.0)));
         let label = if n > 0 { format!("{name} ({n})") } else { name };
@@ -561,8 +621,8 @@ fn table(app: &mut App, ui: &mut Ui) {
     let header = Rect::from_min_size(full.min, vec2(full.width(), HEADER));
     {
         let p = ui.painter();
-        winui::gradient_rect(p, header, Color32::WHITE, Color32::from_rgb(0xf3, 0xf3, 0xf3));
-        p.line_segment([header.left_bottom(), header.right_bottom()], Stroke::new(1.0_f32, Color32::from_gray(0xd8)));
+        winui::gradient_rect(p, header, winui::pal().header_top, winui::pal().header_bottom);
+        p.line_segment([header.left_bottom(), header.right_bottom()], Stroke::new(1.0_f32, winui::pal().border_soft));
     }
     let mut x = full.min.x;
     let mut col_x = Vec::new();
@@ -572,7 +632,7 @@ fn table(app: &mut App, ui: &mut Ui) {
         let rc = Rect::from_min_size(pos2(x, full.min.y), vec2(w, HEADER));
         let resp = ui.interact(rc, ui.id().with(("hdr", i)), Sense::click());
         if resp.hovered() {
-            ui.painter().rect_filled(rc, CornerRadius::ZERO, Color32::from_rgb(0xe5, 0xf3, 0xff));
+            ui.painter().rect_filled(rc, CornerRadius::ZERO, winui::pal().hover);
         }
         if resp.clicked() {
             app.main.sort = if app.main.sort.0 == *col { (*col, !app.main.sort.1) } else { (*col, true) };
@@ -582,11 +642,11 @@ fn table(app: &mut App, ui: &mut Ui) {
         if app.main.sort.0 == *col {
             let ax = rc.center().x;
             let (tip, base) = if app.main.sort.1 { (rc.min.y + 3.0, rc.min.y + 7.0) } else { (rc.min.y + 7.0, rc.min.y + 3.0) };
-            let st = Stroke::new(1.0_f32, Color32::from_gray(0x80));
+            let st = Stroke::new(1.0_f32, winui::pal().check_edge);
             p.line_segment([pos2(ax - 4.0, base), pos2(ax, tip)], st);
             p.line_segment([pos2(ax, tip), pos2(ax + 4.0, base)], st);
         }
-        p.line_segment([pos2(rc.max.x - 1.0, rc.min.y + 4.0), pos2(rc.max.x - 1.0, rc.max.y - 4.0)], Stroke::new(1.0_f32, Color32::from_gray(0xdc)));
+        p.line_segment([pos2(rc.max.x - 1.0, rc.min.y + 4.0), pos2(rc.max.x - 1.0, rc.max.y - 4.0)], Stroke::new(1.0_f32, winui::pal().border_soft));
         // Resize by dragging the column's right edge.
         let grip = Rect::from_min_max(pos2(rc.max.x - 4.0, rc.min.y), pos2(rc.max.x + 3.0, rc.max.y));
         let g = ui.interact(grip, ui.id().with(("grip", i)), Sense::drag());
@@ -612,7 +672,7 @@ fn table(app: &mut App, ui: &mut Ui) {
         egui::ScrollArea::both().auto_shrink([false, false]).show_rows(ui, ROW, ids.len().max(1), |ui, range| {
             if ids.is_empty() {
                 let rc = ui.max_rect();
-                ui.painter().text(pos2(rc.center().x, rc.min.y + 60.0), Align2::CENTER_CENTER, "No downloads yet. Click Add URL, or use the Download button on any video in your browser.", winui::font(), Color32::from_gray(0x90));
+                ui.painter().text(pos2(rc.center().x, rc.min.y + 60.0), Align2::CENTER_CENTER, "No downloads yet. Click Add URL, or use the Download button on any video in your browser.", winui::font(), winui::MUTED());
                 return;
             }
             let total_w: f32 = app.main.widths.iter().sum::<f32>().max(ui.available_width());
@@ -623,11 +683,11 @@ fn table(app: &mut App, ui: &mut Ui) {
                 let selected = app.main.selected.contains(&id);
                 let p = ui.painter().clone();
                 if selected {
-                    p.rect_filled(rc, CornerRadius::ZERO, Color32::from_rgb(0xcc, 0xe4, 0xf7));
+                    p.rect_filled(rc, CornerRadius::ZERO, winui::pal().select);
                 } else if resp.hovered() {
-                    p.rect_filled(rc, CornerRadius::ZERO, Color32::from_rgb(0xe5, 0xf3, 0xff));
+                    p.rect_filled(rc, CornerRadius::ZERO, winui::pal().hover);
                 } else if row % 2 == 1 {
-                    p.rect_filled(rc, CornerRadius::ZERO, Color32::from_rgb(0xfa, 0xfb, 0xfd));
+                    p.rect_filled(rc, CornerRadius::ZERO, winui::pal().list_alt);
                 }
                 let (fig, busy) = figures(app, &item, now);
                 any_busy |= busy;
@@ -656,7 +716,7 @@ fn table(app: &mut App, ui: &mut Ui) {
                                 } else {
                                     paused_bar(&clip, bar, frac.unwrap_or(0.0));
                                 }
-                                let label_color = if item.status == Status::Downloading && frac.unwrap_or(0.0) > 0.45 { Color32::WHITE } else { winui::TEXT() };
+                                let label_color = if item.status == Status::Downloading && frac.unwrap_or(0.0) > 0.45 { winui::pal().on_accent } else { winui::TEXT() };
                                 clip.text(bar.center(), Align2::CENTER_CENTER, winui::shorten(&clip, &fig.status, w - 16.0), winui::font(), label_color);
                             } else {
                                 let c = match item.status {
@@ -732,8 +792,8 @@ fn table(app: &mut App, ui: &mut Ui) {
 
 fn paused_bar(p: &egui::Painter, rc: Rect, f: f32) {
     let radius = CornerRadius::same(4);
-    p.rect_filled(rc, radius, Color32::from_gray(0xe6));
-    p.rect_stroke(rc, radius, Stroke::new(1.0_f32, Color32::from_gray(0xc8)), StrokeKind::Inside);
+    p.rect_filled(rc, radius, winui::pal().track);
+    p.rect_stroke(rc, radius, Stroke::new(1.0_f32, winui::pal().border), StrokeKind::Inside);
     if f > 0.0 {
         let fill = Rect::from_min_size(rc.min + vec2(1.0, 1.0), vec2((rc.width() - 2.0) * f.min(1.0), rc.height() - 2.0));
         winui::gradient_rect(p, fill, Color32::from_rgb(0xf2, 0xc0, 0x5a), Color32::from_rgb(0xd9, 0x96, 0x1c));

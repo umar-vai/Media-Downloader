@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use egui::{Color32, CornerRadius, Rect, Stroke, StrokeKind, vec2};
+use egui::{CornerRadius, Rect, Stroke, StrokeKind, vec2};
 
 use crate::dialogs::{self, Outcome};
 use crate::model::{Item, Kind};
@@ -197,10 +197,10 @@ impl AddUrl {
 
             // What the link is.
             let card = r(o, 14.0, 50.0, W - 28.0, 120.0);
-            p.rect_filled(card, CornerRadius::same(6), Color32::WHITE);
-            p.rect_stroke(card, CornerRadius::same(6), Stroke::new(1.0_f32, Color32::from_gray(0xd4)), StrokeKind::Inside);
+            p.rect_filled(card, CornerRadius::same(6), winui::FIELD());
+            p.rect_stroke(card, CornerRadius::same(6), Stroke::new(1.0_f32, winui::pal().border_soft), StrokeKind::Inside);
             let pic = Rect::from_min_size(card.min + vec2(10.0, 10.0), vec2(178.0, 100.0));
-            p.rect_filled(pic, CornerRadius::same(4), Color32::from_rgb(0xee, 0xf1, 0xf5));
+            p.rect_filled(pic, CornerRadius::same(4), winui::pal().picture);
             let tx = pic.max.x + 14.0;
             let right = card.max.x - 10.0;
             match (&found, reading, &failed) {

@@ -78,9 +78,10 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, start_hidden: bool, links: Vec<String>) -> Self {
-        ui::theme::apply(&cc.egui_ctx);
+        ui::theme::fonts(&cc.egui_ctx);
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let settings = Settings::load();
+        ui::theme::set(&cc.egui_ctx, &settings.theme);
         let list = List::load();
         let (tx, rx) = mpsc::channel();
         let wake_ctx = cc.egui_ctx.clone();
@@ -760,7 +761,11 @@ impl App {
         if let Some(o) = &mut self.options {
             match o.show(ctx) {
                 crate::dialogs::Outcome::Open => {}
-                crate::dialogs::Outcome::Closed => self.options = None,
+                crate::dialogs::Outcome::Closed => {
+                    // The theme tried in Options goes back to the one saved.
+                    ui::theme::set(ctx, &self.settings.theme);
+                    self.options = None;
+                }
                 crate::dialogs::Outcome::Done(new) => {
                     let start_changed = new.start_with_windows != self.settings.start_with_windows;
                     let capture_changed = new.extension_capture != self.settings.extension_capture;
@@ -775,6 +780,7 @@ impl App {
                         }
                     }
                     self.update.auto = self.settings.auto_check_updates;
+                    ui::theme::set(ctx, &self.settings.theme);
                     self.options = None;
                     self.dirty = true;
                 }
@@ -958,6 +964,9 @@ impl eframe::App for App {
                 self.from_link(&l, None, None, "");
             }
         }
+        ui::theme::follow_windows(ctx);
+        self.update.tick();
+        ui::theme::title_bar(ctx);
         self.take_events(ctx);
         self.follow();
         self.schedule(ctx);

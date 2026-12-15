@@ -252,6 +252,37 @@ pub fn exists_in(dir: &Path, name: &str) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+/// The file that is really there for `path`: itself, or (a video site's download whose
+/// extension was chosen by yt-dlp: "Title" → "Title.mp4") the newest file in its folder named
+/// `path`'s name plus an extension.
+pub fn existing_file(path: &Path) -> Option<PathBuf> {
+    if path.is_file() {
+        return Some(path.to_path_buf());
+    }
+    let dir = path.parent()?;
+    let name = path.file_name()?.to_string_lossy().to_lowercase();
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let mut best: Option<(SystemTime, PathBuf)> = None;
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let n = e.file_name().to_string_lossy().to_lowercase();
+        let Some(rest) = n.strip_prefix(&name).or_else(|| n.strip_prefix(&stem)) else { continue };
+        // Only "<name>.<ext>": not "<name> (2).mp4" or a part file.
+        let ext = rest.strip_prefix('.').unwrap_or("");
+        if ext.is_empty() || ext.contains(['.', ' ']) || ["part", "ytdl", "tmp", "mdpart"].contains(&ext) {
+            continue;
+        }
+        let Ok(meta) = e.metadata() else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        let t = meta.modified().unwrap_or(UNIX_EPOCH);
+        if best.as_ref().is_none_or(|(bt, _)| t > *bt) {
+            best = Some((t, e.path()));
+        }
+    }
+    best.map(|b| b.1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,5 +313,20 @@ pub fn local_stamp(prefix: &str) -> String {
     #[cfg(not(windows))]
     {
         format!("{prefix} {}", now())
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    #[test]
+    fn existing_file_finds_the_extension_ytdlp_chose() {
+        let dir = std::env::temp_dir().join(format!("md-existing-{}", super::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("My Video.mp4"), b"x").unwrap();
+        std::fs::write(dir.join("My Video.mp4.part"), b"x").unwrap();
+        assert_eq!(super::existing_file(&dir.join("My Video")), Some(dir.join("My Video.mp4")));
+        assert_eq!(super::existing_file(&dir.join("My Video.mp4")), Some(dir.join("My Video.mp4")));
+        assert_eq!(super::existing_file(&dir.join("Other")), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

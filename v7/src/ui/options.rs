@@ -40,6 +40,23 @@ impl Options {
                     winui::checkbox(ui, o + egui::vec2(x, y), &mut s.auto_check_updates, "Check for updates automatically", true);
                     y += 26.0;
                     winui::checkbox(ui, o + egui::vec2(x, y), &mut s.ask_redownload, "Ask before downloading a file that was downloaded before", true);
+                    y += 44.0;
+                    // The look: tried at once, kept with OK, undone with Cancel.
+                    use crate::ui::theme::THEMES;
+                    winui::text(&p, o.x + x, o.y + y + 4.0, "Theme", winui::TEXT());
+                    let at = THEMES.iter().position(|t| *t == s.theme).unwrap_or(0);
+                    if let Some(i) = winui::combo_light(ui, r(o, x + 110.0, y - 8.0, 170.0, 24.0), &THEMES, at, true, "opt-theme") {
+                        s.theme = THEMES[i].to_string();
+                        crate::ui::theme::set(ui.ctx(), &s.theme);
+                    }
+                    winui::text(&p, o.x + x + 292.0, o.y + y + 4.0, "Light, Dark, Monochrome, Neon, Inverse...", winui::MUTED());
+                    y += 30.0;
+                    let swatch = crate::ui::theme::palette_of(&s.theme);
+                    for (n, col) in [swatch.bg, swatch.list, swatch.accent, swatch.select, swatch.text, swatch.bar_top].into_iter().enumerate() {
+                        let rc = r(o, x + 110.0 + n as f32 * 30.0, y - 6.0, 24.0, 16.0);
+                        p.rect_filled(rc, egui::CornerRadius::same(3), col);
+                        p.rect_stroke(rc, egui::CornerRadius::same(3), egui::Stroke::new(1.0_f32, winui::pal().border), egui::StrokeKind::Inside);
+                    }
                 }
                 1 => {
                     winui::text(&p, o.x + x, o.y + y + 4.0, "Download folder", winui::TEXT());

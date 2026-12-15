@@ -42,6 +42,8 @@ pub struct Settings {
     pub extension_capture: bool,
     pub extension_token: String,
     pub auto_check_updates: bool,
+    /// The colours: one of `ui::theme::THEMES` ("Light", "Dark", "Neon"...).
+    pub theme: String,
     /// Download complete snoozed until (unix seconds).
     pub complete_snoozed_until: i64,
     pub sidebar_width: f32,
@@ -79,6 +81,7 @@ impl Default for Settings {
             extension_capture: true,
             extension_token: String::new(),
             auto_check_updates: true,
+            theme: "Light".into(),
             complete_snoozed_until: 0,
             sidebar_width: 170.0,
             column_widths: Vec::new(),

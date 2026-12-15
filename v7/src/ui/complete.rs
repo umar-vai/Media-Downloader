@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use egui::{Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 use crate::dialogs::{self, Outcome};
 use crate::icons::Icon;
@@ -55,7 +55,7 @@ impl Complete {
         Complete {
             id: i.id,
             url: i.url.clone(),
-            path: i.path(),
+            path: util::existing_file(&i.path()).unwrap_or_else(|| i.path()),
             size: i.size.unwrap_or(i.downloaded),
             dont_show: false,
             snooze: None,
@@ -131,7 +131,7 @@ impl Complete {
             if grip.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
-            p.rect_filled(handle, CornerRadius::same(2), Color32::WHITE);
+            p.rect_filled(handle, CornerRadius::same(2), winui::FIELD());
             p.rect_stroke(handle, CornerRadius::same(2), Stroke::new(1.0_f32, winui::FIELD_EDGE()), StrokeKind::Inside);
             Icon::DragOut.image(true).paint_at(ui, Rect::from_center_size(handle.center(), vec2(16.0, 16.0)));
             if grip.drag_started() {

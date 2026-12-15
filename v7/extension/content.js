@@ -456,7 +456,13 @@
     // In a feed the captured streams may belong to another post: use them on the video's own page.
     const ownPage = !video.known || video.url === location.href.split("#")[0];
     const stream = ownPage && !pageOnly() ? (groups.find(g => !g.drm && g.master) || groups.find(g => !g.drm) || groups[0] || null) : null;
-    let items = stream ? stream.items.slice() : [];
+    // Instagram / Facebook: a video opened over the feed or from a chat plays from a blob: and
+    // the link found near it may be another post's. The tracks the browser is playing now are
+    // this video: they are offered first, and a failed lookup no longer hides them.
+    const metaSite = /(^|\.)(instagram|facebook|messenger)\.com$/i.test(location.hostname);
+    const blobSrc = !!(target && /^blob:/i.test(target.currentSrc || target.src || ""));
+    const playing = !stream && metaSite && blobSrc ? (groups.find(g => !g.drm && g.kind === "pair") || null) : null;
+    let items = stream ? stream.items.slice() : (playing ? playing.items.slice() : []);
     let local = null;
     if (pageOnly() && ownPage) {
       const list = await pageQualities();
@@ -516,7 +522,10 @@
           label: "Best quality" + (qualities[0] ? " · " + qualities[0] : ""), detail: "video + audio"}];
         for (const q of qualities) list.push({...base, quality: q, label: q, detail: ""});
         list.push({...base, quality: "Best available", mode: "Audio", label: "Audio only", detail: "MP3"});
-        if (!items.length || heightOf(list[0].label) > capturedBest) {
+        if (playing && items.length) {
+          // The playing video stays first; the link's qualities follow it.
+          showItems(items.concat(list));
+        } else if (!items.length || heightOf(list[0].label) > capturedBest) {
           setTitle(title, r.duration);
           showItems(list);
         } else {
@@ -536,11 +545,12 @@
       anyway.addEventListener("click", () => send({type: "md-send", item: {url: video.url, referer: location.href,
         pageUrl: video.url, quality: "Best available", title: shownTitle}}));
       body.appendChild(anyway);
+      if (metaSite && blobSrc) body.appendChild(row("disabled", "Or play the video for a moment", "then click Download again: the video playing is caught"));
       place();
     }
 
     if (items.length) showItems(items);
-    const inChat = chatPage() && video.url === location.href.split("#")[0];
+    const inChat = (chatPage() && video.url === location.href.split("#")[0]) || (playing && !video.known);
     if (inChat && !items.length) {
       body.textContent = "";
       body.appendChild(row("disabled", "Play the video for a moment", "then click Download again: chat videos are caught while they play"));
