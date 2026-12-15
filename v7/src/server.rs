@@ -102,6 +102,10 @@ fn respond(stream: &mut TcpStream, req: &Request, status: u16, body: &serde_json
         head.push_str(&format!("Access-Control-Allow-Origin: {}\r\nVary: Origin\r\n", req.origin()));
         if req.method == "OPTIONS" {
             head.push_str("Access-Control-Allow-Headers: Content-Type, X-MD-Token\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
+            // Chromium's check before a request to this computer (local network access).
+            if req.header("Access-Control-Request-Private-Network").is_some() {
+                head.push_str("Access-Control-Allow-Private-Network: true\r\n");
+            }
         }
     }
     let body = if status == 204 { String::new() } else { text };
@@ -188,7 +192,11 @@ fn handle(
         return respond(stream, &req, 204, &json!({}));
     }
     let now = crate::util::now();
-    if req.method == "GET" {
+    // Chromium leaves Origin out of an extension's GET to a site it has host permission for, and
+    // always sends it with a POST: the extension (2.11.2 and later) pings and pairs with POST, so
+    // the app knows it is the extension. GET still answers (older extensions, a quick check).
+    let simple = req.path == "/ping" || req.path == "/pair";
+    if req.method == "GET" || (req.method == "POST" && simple) {
         match req.path.as_str() {
             "/ping" => {
                 if req.from_extension() {
@@ -320,4 +328,52 @@ fn tell_running(body: serde_json::Value) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn send(port: u16, raw: &str) -> String {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.write_all(raw.as_bytes()).unwrap();
+        let mut out = String::new();
+        let _ = s.read_to_string(&mut out);
+        out
+    }
+
+    /// What a Chromium extension really sends: no Origin on a GET (host permission), its Origin on a
+    /// POST. Pairing and "Browser connected" must work from the POSTs.
+    #[test]
+    fn extension_pairs_and_is_seen_with_post() {
+        let (tx, _rx) = mpsc::channel();
+        let server = start("secret-token".into(), true, tx, Arc::new(|| {})).expect("a free port");
+        let ext = "Origin: chrome-extension://pmlbglemcalfdbdkconlanhmijiolccd\r\n";
+
+        // A GET without Origin (what Chromium sends): answered, but neither token nor "seen".
+        let got = send(server.port, "GET /pair HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert!(got.starts_with("HTTP/1.1 403"), "{got}");
+        let got = send(server.port, "GET /ping HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert!(got.contains("\"app\":\"Media Downloader\""), "{got}");
+        assert_eq!(server.seen.load(Ordering::SeqCst), 0);
+
+        // POST with the extension's Origin: pinged (seen) and paired.
+        let got = send(server.port, &format!("POST /ping HTTP/1.1\r\nHost: x\r\n{ext}Content-Length: 0\r\n\r\n"));
+        assert!(got.contains("\"app\":\"Media Downloader\""), "{got}");
+        assert!(server.seen.load(Ordering::SeqCst) > 0);
+        let got = send(server.port, &format!("POST /pair HTTP/1.1\r\nHost: x\r\n{ext}Content-Length: 0\r\n\r\n"));
+        assert!(got.contains("\"token\":\"secret-token\""), "{got}");
+
+        // A web page can't pair: its Origin is refused.
+        let got = send(server.port, "POST /pair HTTP/1.1\r\nHost: x\r\nOrigin: https://evil.example\r\nContent-Length: 0\r\n\r\n");
+        assert!(got.starts_with("HTTP/1.1 403"), "{got}");
+
+        // With the token, the extension's requests go through.
+        let body = "{\"browser\":\"test\"}";
+        let got = send(server.port, &format!(
+            "POST /hello HTTP/1.1\r\nHost: x\r\n{ext}X-MD-Token: secret-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ));
+        assert!(got.starts_with("HTTP/1.1 200"), "{got}");
+    }
 }
