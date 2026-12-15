@@ -158,13 +158,15 @@ class DownloadEndToEndTests(unittest.TestCase):
                 server.server_close()
 
             self.assertEqual(list(output.iterdir()), [path])
-            timing = subprocess.run(
-                [ffmpeg, "-nostdin", "-hide_banner", "-i", str(path), "-map", "0:v:0", "-map", "0:a:0",
-                 "-vf", "showinfo", "-af", "ashowinfo", "-f", "null", "-"],
-                capture_output=True, text=True, check=True,
-            ).stderr
-
+            # One ffmpeg run per track: with both in one run, the video and audio filters log from
+            # their own threads and a line of one can land in the middle of a line of the other.
             def first_pts(filter_name):
+                track, option = ("0:a:0", "-af") if filter_name == "ashowinfo" else ("0:v:0", "-vf")
+                timing = subprocess.run(
+                    [ffmpeg, "-nostdin", "-hide_banner", "-i", str(path), "-map", track,
+                     option, filter_name, "-f", "null", "-"],
+                    capture_output=True, text=True, check=True,
+                ).stderr
                 match = re.search(
                     rf"Parsed_{filter_name}_.*?\bn:\s*0\s+pts:\s*-?\d+\s+pts_time:\s*(-?[\d.]+)", timing
                 )
