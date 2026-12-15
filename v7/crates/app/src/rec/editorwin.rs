@@ -274,22 +274,7 @@ impl MediaEditor {
     }
 
     fn combo(&mut self, ui: &mut egui::Ui, id: &'static str, rc: Rect, shown: &str, items: &[String], enabled: bool) -> Option<usize> {
-        let p = ui.painter().clone();
-        let mut open = self.open == Some(id);
-        winui::combo_frame(&p, rc, open);
-        winui::fit(ui, &p, rc.min.x + 4.0, rc.min.y + 15.0, shown, if enabled { winui::TEXT() } else { winui::MUTED() }, rc.max.x - 20.0, (id, 0));
-        if enabled && winui::combo_arrow(ui, rc, id, open).clicked() {
-            open = !open;
-            self.open = open.then_some(id);
-        }
-        if open {
-            let picked = winui::drop_list(ui, &format!("{id}-list"), rc, items, "", &mut open);
-            if !open {
-                self.open = None;
-            }
-            return picked;
-        }
-        None
+        super::dropdown(ui, id, rc, shown, items, enabled)
     }
 
     fn slider(ui: &mut egui::Ui, rc: Rect, value: &mut f32, range: std::ops::RangeInclusive<f32>, enabled: bool) -> bool {

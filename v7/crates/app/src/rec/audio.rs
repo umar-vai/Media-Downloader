@@ -599,6 +599,36 @@ fn run(cmd: &[String], what: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    /// This computer's devices, as the recorder lists them: `cargo test -p mdm-app --lib --
+    /// --ignored lists_this_computers_devices --nocapture`.
+    /// Three seconds from the default microphone: its loudest moment and the file's size.
+    #[test]
+    #[ignore = "records this computer's microphone"]
+    fn records_this_computers_microphone() {
+        let path = std::env::temp_dir().join("mdm-mic-test.wav");
+        let mut t = super::Track::start(path.clone(), false, None, 1.0).unwrap();
+        let mut loudest = 0f32;
+        for _ in 0..30 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            loudest = loudest.max(t.level());
+        }
+        t.finish().unwrap();
+        println!("loudest {loudest}, file {} bytes", std::fs::metadata(&path).unwrap().len());
+    }
+
+    #[test]
+    #[ignore = "prints this computer's devices"]
+    fn lists_this_computers_devices() {
+        let (outs, ins) = super::devices();
+        println!("speakers: {outs:?}\nmicrophones: {ins:?}");
+        let host = cpal::default_host();
+        use cpal::traits::{DeviceTrait, HostTrait};
+        println!("default input: {:?}", host.default_input_device().map(|d| d.name()));
+        for d in host.input_devices().unwrap() {
+            println!("in {:?} {:?}", d.name(), d.default_input_config());
+        }
+    }
+
     use super::*;
 
     #[test]

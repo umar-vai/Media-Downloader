@@ -37,6 +37,8 @@ pub struct ScreenRecorder {
     status: String,
     saved: Option<PathBuf>,
     open: Option<&'static str>,
+    /// The chosen area's frame on screen (an area, not a whole screen, is recorded).
+    frame: Option<super::frame::Frame>,
 }
 
 fn settings_file() -> Option<PathBuf> {
@@ -80,7 +82,57 @@ impl ScreenRecorder {
             status: crate::i18n::t("Ready").to_owned(),
             saved: None,
             open: None,
+            frame: None,
         }
+        .with_frame()
+    }
+
+    /// The frame around the chosen area, shown while the window is open.
+    fn with_frame(mut self) -> Self {
+        self.frame = self.settings.region.map(super::frame::Frame::show);
+        self
+    }
+
+    /// The area's frame was dragged: record there from now on (the same size, on the same
+    /// screen), also in the middle of a recording.
+    fn follow_frame(&mut self) {
+        let Some(frame) = &self.frame else { return };
+        if let Some(s) = &self.session {
+            frame.set_recording(s.state() == State::Recording);
+        } else {
+            frame.set_recording(false);
+        }
+        let Some(moved) = frame.take_moved() else { return };
+        let size = match &self.session {
+            Some(s) => (s.region().w, s.region().h),
+            None => (moved.w, moved.h),
+        };
+        // Kept on the screen it was on (the recording's own, while recording).
+        let at = self.session.as_ref().map_or(moved, |s| s.region());
+        let screen = self
+            .monitors
+            .iter()
+            .find(|m| at.x >= m.left && at.y >= m.top && at.x < m.left + m.width && at.y < m.top + m.height)
+            .or(self.monitors.first())
+            .copied();
+        let mut to = Region { x: moved.x, y: moved.y, w: size.0, h: size.1 };
+        if let Some(m) = screen {
+            to.x = to.x.clamp(m.left, (m.left + m.width - to.w).max(m.left));
+            to.y = to.y.clamp(m.top, (m.top + m.height - to.h).max(m.top));
+        }
+        if to.x != moved.x || to.y != moved.y {
+            frame.place(to);
+        }
+        if let Some(s) = &mut self.session {
+            if let Err(e) = s.move_to(to) {
+                self.status = e;
+            }
+        }
+        if let Some(rg) = &mut self.settings.region {
+            rg.x = to.x;
+            rg.y = to.y;
+        }
+        self.save_settings();
     }
 
     fn save_settings(&self) {
@@ -179,6 +231,7 @@ impl ScreenRecorder {
                 self.settings.region = Some(region);
                 self.save_settings();
             }
+            self.frame = self.settings.region.map(super::frame::Frame::show);
         }
         if let Some(s) = &mut self.session
             && let Some(why) = s.failed()
@@ -205,6 +258,10 @@ impl ScreenRecorder {
 
     pub fn show(&mut self, ctx: &egui::Context) -> Outcome<()> {
         self.poll();
+        self.follow_frame();
+        if self.frame.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
         if self.busy() || self.finding.is_some() || self.picking.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
@@ -214,7 +271,6 @@ impl ScreenRecorder {
     }
 
     /// A drop-down: its shown value, its items; the index chosen.
-    #[allow(clippy::too_many_arguments)]
     fn combo(
         &mut self,
         ui: &mut egui::Ui,
@@ -224,31 +280,7 @@ impl ScreenRecorder {
         items: &[String],
         enabled: bool,
     ) -> Option<usize> {
-        let p = ui.painter().clone();
-        let mut open = self.open == Some(id);
-        winui::combo_frame(&p, rc, open);
-        winui::fit(
-            ui,
-            &p,
-            rc.min.x + 4.0,
-            rc.min.y + 15.0,
-            shown,
-            if enabled { winui::TEXT() } else { winui::MUTED() },
-            rc.max.x - 20.0,
-            (id, 0),
-        );
-        if enabled && winui::combo_arrow(ui, rc, id, open).clicked() {
-            open = !open;
-            self.open = open.then_some(id);
-        }
-        if open {
-            let picked = winui::drop_list(ui, &format!("{id}-list"), rc, items, "", &mut open);
-            if !open {
-                self.open = None;
-            }
-            return picked;
-        }
-        None
+        super::dropdown(ui, id, rc, shown, items, enabled)
     }
 
     fn body(&mut self, ui: &mut egui::Ui, o: egui::Pos2) -> Outcome<()> {
@@ -270,11 +302,14 @@ impl ScreenRecorder {
         if let Some(i) = self.combo(ui, "scr-what", r(o, 110.0, y, 230.0, 21.0), &shown, &whole, idle) {
             self.settings.monitor = i;
             self.settings.region = None;
+            self.frame = None;
         }
         if winui::button(ui, r(o, 348.0, y - 1.0, 136.0, 23.0), "Select area...", ButtonKind::Normal, false, None)
             .clicked()
             && idle
         {
+            // Out of the way while a new area is chosen.
+            self.frame = None;
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || {
                 let _ = tx.send(super::pick::pick_region());
@@ -389,10 +424,15 @@ impl ScreenRecorder {
         winui::fit(ui, &p, o.x + 110.0, o.y + y + 15.0, &folder, winui::TEXT(), o.x + W - 104.0, ("scr-folder", 0));
         if winui::button(ui, r(o, W - 96.0, y, 80.0, 23.0), "Change...", ButtonKind::Normal, false, None).clicked()
             && idle
-            && let Some(dir) = winui::file_dialog(t("Save recordings to"))
-                .set_directory(&self.settings.output_dir)
-                .pick_folder()
         {
+            // Off the window thread: a dialog held open isn't a frozen window.
+            let title = t("Save recordings to").to_owned();
+            let from = self.settings.output_dir.clone();
+            winui::start_pick(ui.ctx(), "rec-folder-scree", move || {
+                winui::file_dialog(&title).set_directory(&from).pick_folder()
+            });
+        }
+        if let Some(dir) = winui::picked(ui.ctx(), "rec-folder-scree") {
             self.settings.output_dir = dir;
             self.save_settings();
         }

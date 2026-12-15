@@ -1760,6 +1760,8 @@ mod tests {
             url_history: vec!["https://a.test/S3CRET-history".into()],
             folder_history: vec!["/f".into()],
             conn_exceptions: vec![("a.test".into(), 2)],
+            site_folders: vec![("a.test".into(), "/a".into())],
+            quiet_sites: vec!["a.test".into()],
             site_logins: vec![("a.test".into(), "me".into(), "S3CRET-login".into())],
             debrid_accounts: vec![crate::settings::DebridAccount {
                 id: 1,

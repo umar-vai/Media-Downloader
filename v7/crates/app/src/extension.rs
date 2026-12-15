@@ -54,6 +54,9 @@ pub struct Extension {
     read: fn() -> Status,
     /// The steps that add Safari's extension, while that window is open.
     steps: Option<SafariSteps>,
+    /// The steps that load the extension from the app's folder (Chromium's browsers, Firefox's),
+    /// while that window is open (Media Downloader: not in the browsers' stores).
+    by_folder: Option<FolderSteps>,
     /// The browsers installed, looked for beside the window's thread (#1292: each is a program
     /// on the disk), when they didn't come within [`FIRST_WAIT`]: one row for the system's
     /// browser until then.
@@ -189,6 +192,7 @@ impl Extension {
             shown: None,
             read,
             steps: None,
+            by_folder: None,
             finding: None,
         }
     }
@@ -257,6 +261,11 @@ impl Extension {
             && !matches!(steps.show(ctx), Outcome::Open)
         {
             self.steps = None;
+        }
+        if let Some(steps) = &mut self.by_folder
+            && !matches!(steps.show(ctx), Outcome::Open)
+        {
+            self.by_folder = None;
         }
         outcome
     }
@@ -346,6 +355,11 @@ impl Extension {
         {
             self.steps = None;
         }
+        if let Some(steps) = &mut self.by_folder
+            && !matches!(steps.show(ctx), Outcome::Open)
+        {
+            self.by_folder = None;
+        }
     }
 
     /// A row per browser with the button that adds the extension to it, from English `top`, and
@@ -381,11 +395,8 @@ impl Extension {
         let store = mdm_ipc::extension::store_page();
         for (k, (name, program)) in self.browsers.iter().enumerate() {
             let y = top + k as f32 * ROW;
-            let page = if is_gecko(name) {
-                Some(mdm_ipc::extension::FIREFOX_PAGE.to_owned())
-            } else {
-                store.clone()
-            };
+            // Media Downloader is in no browser's store yet: Firefox's page too only once it is.
+            let page = if is_gecko(name) { None } else { store.clone() };
             let shown_name = if name.is_empty() {
                 // i18n: a row of the browser extension's window when no browser was found by name
                 crate::i18n::t("Your browser")
@@ -420,8 +431,8 @@ impl Extension {
                 // i18n: button in the browser extension's window, on Safari's row: open the steps that turn the extension on
                 "How to Add"
             } else if page.is_none() {
-                // i18n: button in the browser extension's window: open the tutorial that adds the extension
-                "Show me how"
+                // i18n: button in the browser extension's window: open the extension's folder and the browser's extensions page, with the steps
+                "Add the extension"
             } else {
                 // i18n: button in the browser extension's window: open the extension's page in that browser
                 "Add the extension"
@@ -484,6 +495,12 @@ impl Extension {
             }
             if add.clicked() && safari {
                 *open_steps = true;
+            } else if add.clicked() && page.is_none() {
+                // From the app's own folder: the folder in Explorer, the browser's extensions
+                // page, and the steps between them.
+                let gecko = is_gecko(name);
+                FolderSteps::open_both(gecko, name, program.as_deref());
+                self.by_folder = Some(FolderSteps { gecko, browser: shown_name.to_owned() });
             } else if add.clicked() {
                 // No store page: the tutorial on the website, in the interface language.
                 let url = page.clone().unwrap_or_else(|| {
@@ -1602,5 +1619,161 @@ mod tests {
             check.detail.as_deref(),
             Some(chrome.folder.to_str().unwrap())
         );
+    }
+}
+
+/// Where the app keeps the extension for loading by hand: `extension\\chromium` (Chrome, Edge,
+/// Brave, Opera, Vivaldi, Arc, Dia …) and `extension\\mdm-firefox.xpi` beside the program (the
+/// installer and the zips put them there; Media Downloader's updates bring them up to date).
+pub fn folder() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    Some(exe.parent()?.join("extension"))
+}
+
+/// The extensions page of a browser of Chromium's family, by the name the window shows.
+fn extensions_page(browser: &str) -> &'static str {
+    let b = browser.to_lowercase();
+    if b.contains("edge") {
+        "edge://extensions/"
+    } else if b.contains("brave") {
+        "brave://extensions/"
+    } else if b.contains("opera") {
+        "opera://extensions"
+    } else if b.contains("vivaldi") {
+        "vivaldi://extensions/"
+    } else {
+        "chrome://extensions/"
+    }
+}
+
+/// The steps that load the extension from the app's folder, in a window of their own beside
+/// the folder and the browser's extensions page, which [`FolderSteps::open_both`] opens.
+pub struct FolderSteps {
+    gecko: bool,
+    browser: String,
+}
+
+/// Chromium's steps ("Developer mode" and "Load unpacked" are the browsers' own words).
+const CHROMIUM_STEPS: [&str; 4] = [
+    // i18n: step 1 of adding the extension from the app's folder (Chrome, Edge, Brave …)
+    "Your browser's Extensions page opened. If not, type chrome://extensions in its address bar (edge://extensions in Edge).",
+    // i18n: step 2 of adding the extension from the app's folder; "Developer mode" is the browser's own name for the switch
+    "Turn on \"Developer mode\": the switch at the top right of that page.",
+    // i18n: step 3 of adding the extension from the app's folder; "chromium" is the folder's name, "Load unpacked" the browser's button
+    "Drag the \"chromium\" folder from the folder window that opened onto the Extensions page. Or click \"Load unpacked\" and choose that folder.",
+    // i18n: step 4 of adding the extension from the app's folder
+    "Done: Media Downloader's button shows over videos, and its icon in the browser's toolbar (pin it from the puzzle piece).",
+];
+
+/// Firefox's steps (Zen, LibreWolf and the others of its family have the same pages).
+const GECKO_STEPS: [&str; 3] = [
+    // i18n: step 1 of adding the extension to Firefox from the app's folder
+    "Firefox's page for add-ons in development opened. If not, type about:debugging#/runtime/this-firefox in its address bar.",
+    // i18n: step 2 of adding the extension to Firefox from the app's folder; "Load Temporary Add-on" is Firefox's button
+    "Click \"Load Temporary Add-on...\" and choose mdm-firefox.xpi in the folder window that opened.",
+    // i18n: step 3 of adding the extension to Firefox from the app's folder
+    "Firefox keeps an add-on loaded this way until it quits: load it again after restarting Firefox.",
+];
+
+impl FolderSteps {
+    /// Open the extension's folder (the part to load selected) and the browser's page for it.
+    pub fn open_both(gecko: bool, browser: &str, program: Option<&std::path::Path>) {
+        if let Some(dir) = folder() {
+            let item = if gecko { dir.join("mdm-firefox.xpi") } else { dir.join("chromium") };
+            if item.exists() {
+                crate::dialogs::show_in_folder(&item);
+            } else {
+                crate::launch::open(&dir);
+            }
+        }
+        let page = if gecko { "about:debugging#/runtime/this-firefox" } else { extensions_page(browser) };
+        match program {
+            #[cfg(windows)]
+            Some(program) => crate::win32::open_in(program, page),
+            #[cfg(unix)]
+            Some(program) => crate::unix::open_in(program, page),
+            _ => {}
+        }
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) -> Outcome<()> {
+        let steps: &[&str] = if self.gecko { &GECKO_STEPS } else { &CHROMIUM_STEPS };
+        let extra = crate::dialogs::grow_extra(ctx, "folder-steps");
+        let h = BANNER + 18.0 + steps.len() as f32 * (STEP + 14.0) + 40.0 + 54.0;
+        let title = crate::i18n::fmt(
+            // i18n: title of the window with the steps that add the extension from the app's folder; {browser} = the browser's name
+            crate::i18n::t("Add the extension to {browser}"),
+            &[("browser", &self.browser)],
+        );
+        window(ctx, "folder-steps", &title, [W, h + extra], false, winui::BG(), |ui, o| {
+            let h = h + extra;
+            let p = ui.painter().clone();
+            let banner_extra = winui::banner(
+                ui,
+                &p,
+                o,
+                W,
+                "folder-steps-banner",
+                // i18n: headline of the window with the steps that add the extension from the app's folder
+                crate::i18n::t("Add the extension from Media Downloader's folder"),
+                crate::i18n::t(
+                    "The extension comes with Media Downloader. Your browser loads it from the folder that just opened.",
+                ),
+            );
+            let o = o + egui::vec2(0.0, banner_extra);
+            let (ink, muted) = (winui::TEXT(), winui::MUTED());
+            let mut y = BANNER + 18.0;
+            let mut grown = 0.0;
+            for (k, step) in steps.iter().enumerate() {
+                winui::text(&p, o.x + 22.0, o.y + y + 12.0, &format!("{}.", k + 1), muted);
+                let lines = winui::readable_paragraph(
+                    ui,
+                    &p,
+                    o.x + 48.0,
+                    o.y + y + 12.0,
+                    crate::i18n::t(step),
+                    ink,
+                    o.x + W - 18.0,
+                    14.0,
+                    ("folder-steps", k),
+                );
+                let more = 14.0 * (lines.max(1) as f32 - 1.0);
+                y += STEP + 14.0 + more;
+                grown += more;
+            }
+            crate::dialogs::grow_px(ui.ctx(), "folder-steps", grown);
+            // The folder again, and its path to copy.
+            let shown = folder().map(|d| d.display().to_string()).unwrap_or_default();
+            winui::fit(ui, &p, o.x + 22.0, o.y + y + 22.0, &shown, muted, o.x + W - 230.0, ("folder-steps", "path"));
+            let row = winui::buttons_to_right(&p, W - 18.0, 8.0, &[("Open the folder again", 150.0), ("Copy path", 90.0)], 260.0);
+            if winui::button(ui, r(o, row[0].0, y + 8.0, row[0].1, 25.0), "Open the folder again", ButtonKind::Normal, false, None)
+                .clicked()
+            {
+                Self::open_both(self.gecko, &self.browser, None);
+            }
+            if winui::button(ui, r(o, row[1].0, y + 8.0, row[1].1, 25.0), "Copy path", ButtonKind::Normal, false, None)
+                .clicked()
+            {
+                let item = folder().map(|d| if self.gecko { d.join("mdm-firefox.xpi") } else { d.join("chromium") });
+                if let Some(item) = item {
+                    ui.ctx().copy_text(item.display().to_string());
+                }
+            }
+            winui::etched_h(&p, o.x + 16.0, o.y + h - 46.0 - banner_extra, W - 32.0);
+            let placed = winui::buttons_to_right(&p, W - 18.0, 8.0, &[("Close", 90.0)], 200.0);
+            let close = winui::button(
+                ui,
+                r(o, placed[0].0, h - 36.0 - banner_extra, placed[0].1, 25.0),
+                "Close",
+                ButtonKind::Default,
+                false,
+                None,
+            );
+            if close.clicked() || winui::enter_pressed(ui) || winui::escape_pressed(ui) {
+                Outcome::Closed
+            } else {
+                Outcome::Open
+            }
+        })
     }
 }

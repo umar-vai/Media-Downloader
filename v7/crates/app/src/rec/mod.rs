@@ -7,6 +7,34 @@ pub mod audiowin;
 pub mod screen;
 #[allow(unsafe_code)] // the area picker's own Win32 window
 pub mod pick;
+#[allow(unsafe_code)] // the recording area's frame, a Win32 window of its own
+pub mod frame;
 pub mod screenwin;
 pub mod editor;
 pub mod editorwin;
+
+/// A drop-down list for the recorders' and the editor's windows: the whole box opens its list
+/// (`winui::combo_light`), showing `shown`; the index in `items` chosen this frame.
+pub fn dropdown(
+    ui: &mut egui::Ui,
+    id: &str,
+    rc: egui::Rect,
+    shown: &str,
+    items: &[String],
+    enabled: bool,
+) -> Option<usize> {
+    match items.iter().position(|s| s == shown) {
+        Some(at) => {
+            let list: Vec<&str> = items.iter().map(String::as_str).collect();
+            crate::winui::combo_light(ui, rc, &list, at, enabled, id)
+        }
+        // A value not in the list (a device unplugged since): shown first, never chosen.
+        None => {
+            let list: Vec<&str> = std::iter::once(shown)
+                .chain(items.iter().map(String::as_str))
+                .collect();
+            crate::winui::combo_light(ui, rc, &list, 0, enabled, id)
+                .and_then(|i| i.checked_sub(1))
+        }
+    }
+}

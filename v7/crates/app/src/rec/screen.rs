@@ -670,6 +670,11 @@ impl Session {
         Ok(())
     }
 
+    /// The area being recorded.
+    pub fn region(&self) -> Region {
+        self.region
+    }
+
     pub fn state(&self) -> State {
         if self.parts.last().is_some_and(|p| p.ended.is_none()) {
             State::Recording
@@ -747,6 +752,23 @@ impl Session {
         }
         for t in &mut p.tracks {
             t.finish()?;
+        }
+        Ok(())
+    }
+
+    /// Record `region` (the same size, moved) from now on: the part under way ends and the next
+    /// starts there, joined into one video at the end.
+    pub fn move_to(&mut self, region: Region) -> Result<(), String> {
+        if region == self.region {
+            return Ok(());
+        }
+        let recording = self.state() == State::Recording;
+        if recording {
+            self.pause()?;
+        }
+        self.region = region;
+        if recording {
+            self.open_part()?;
         }
         Ok(())
     }

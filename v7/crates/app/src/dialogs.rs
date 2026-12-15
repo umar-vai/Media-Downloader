@@ -2800,6 +2800,13 @@ impl FileInfo {
             .as_deref()
             .filter(|d| !d.trim().is_empty())
             .map(PathBuf::from);
+        // A site's own folder (Tasks → Per-site settings) before the category's.
+        let site_dir = crate::sites::folder_for(&[
+            context.page_url.as_deref().unwrap_or_default(),
+            context.referer.as_deref().unwrap_or_default(),
+            new.url.as_str(),
+        ]);
+        let given_dir = given_dir.or(site_dir);
         let folder = given_dir
             .clone()
             .unwrap_or_else(|| crate::model::category_folder(category, &downloads, &dirs));

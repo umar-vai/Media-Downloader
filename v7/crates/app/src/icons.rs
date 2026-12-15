@@ -53,6 +53,12 @@ pub enum Icon {
     /// right; in a right-to-left interface "panel-left", where the pane is there.
     PreviewPane,
     PreviewPaneLeft,
+    /// Ours (Media Downloader): the screen recorder, Lucide "monitor" with a record dot.
+    ScreenRecorder,
+    /// The audio recorder: Lucide "mic".
+    AudioRecorder,
+    /// The media editor: Lucide "clapperboard".
+    MediaEditor,
 }
 
 impl Icon {
@@ -194,6 +200,19 @@ impl Icon {
             Icon::PreviewPaneLeft => {
                 r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M5.5 8h1"/><path d="M5.5 11h1"/>"#
             }
+            Icon::ScreenRecorder => concat!(
+                r#"<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>"#,
+                r#"<circle cx="12" cy="10" r="3"/>"#,
+            ),
+            Icon::AudioRecorder => concat!(
+                r#"<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/>"#,
+                r#"<rect x="9" y="2" width="6" height="13" rx="3"/>"#,
+            ),
+            Icon::MediaEditor => concat!(
+                r#"<path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z"/>"#,
+                r#"<path d="m6.2 5.3 3.1 3.9"/><path d="m12.4 3.4 3.1 4"/>"#,
+                r#"<path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>"#,
+            ),
             Icon::PageSounds => concat!(
                 r#"<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/>"#,
                 r#"<path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>"#,
@@ -233,6 +252,9 @@ impl Icon {
             Icon::HelperGallery => ("#e6a817", "#df6a9c"),
             // The Options and Scheduler buttons' blues and violets, its neighbours on the band.
             Icon::PreviewPane | Icon::PreviewPaneLeft => ("#93b6f2", "#9b84d0"),
+            Icon::ScreenRecorder => ("#f06a6a", "#c04a8a"),
+            Icon::AudioRecorder => ("#4fc3a1", "#2f8fcf"),
+            Icon::MediaEditor => ("#f5a623", "#d9661c"),
         }
     }
 
@@ -269,6 +291,9 @@ impl Icon {
             Icon::HelperGallery => "helper-gallery",
             Icon::PreviewPane => "preview-pane",
             Icon::PreviewPaneLeft => "preview-pane-left",
+            Icon::ScreenRecorder => "screen-recorder",
+            Icon::AudioRecorder => "audio-recorder",
+            Icon::MediaEditor => "media-editor",
         }
     }
 
