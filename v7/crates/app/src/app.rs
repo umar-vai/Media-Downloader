@@ -565,6 +565,10 @@ enum Cmd {
     AddUrl,
     /// Tasks → Screen recorder / Audio recorder / Media editor (Media Downloader's own tools).
     OurTool(crate::ourtools::Tool),
+    /// Tasks → Add extension to browser: the extension's window (its steps, from the app's folder).
+    AddExtension,
+    /// Tasks → Per-site settings: each site's folder and Download complete choice.
+    SitesSettings,
     /// Help → a page of the website (`""` = home).
     HelpPage(&'static str),
     Shortcuts,
@@ -1933,6 +1937,8 @@ pub struct App {
     /// Tasks → Media editor (rec/editorwin.rs).
     #[cfg(windows)]
     media_editor: Option<crate::rec::editorwin::MediaEditor>,
+    /// Tasks → Per-site settings (sitesdlg.rs).
+    sites_dialog: Option<crate::sitesdlg::SitesDialog>,
     tell_friend: Option<crate::help::TellFriend>,
     /// The language picker (View → Language...).
     lang_picker: Option<crate::langpick::Picker>,
@@ -3317,6 +3323,7 @@ impl App {
             screen_recorder: None,
             #[cfg(windows)]
             media_editor: None,
+            sites_dialog: None,
             tell_friend: None,
             lang_picker: None,
             setup: None,
@@ -4533,6 +4540,35 @@ impl App {
 
     /// Media Downloader 6's finished downloads and its files at once, brought in once at the
     /// first start of version 7 (v6import.rs).
+    /// Windows: Media Downloader's own yt-dlp, installed in the background once when there is
+    /// none yet. A yt-dlp the system has (pip's, winget's) is often months old, and YouTube then
+    /// fails; Media Downloader's own is kept current by itself (and wins over the system's).
+    fn own_ytdlp_once(&mut self) {
+        static TRIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !cfg!(windows)
+            || self.headless
+            || crate::hands_off()
+            || mdm_tools::helpers_frozen()
+            || TRIED.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            return;
+        }
+        let Some(dir) = mdm_tools::tools_dir() else {
+            return;
+        };
+        if mdm_tools::installed(&dir).is_some_and(|i| !i.is_system()) {
+            return;
+        }
+        let net = crate::settings::own_net();
+        self.rt.spawn(async move {
+            match mdm_tools::install_latest(&dir, &net, None).await {
+                Ok(i) => tracing::info!("helpers: Media Downloader's own yt-dlp {} installed", i.version),
+                Err(e) => tracing::warn!("helpers: Media Downloader's own yt-dlp not installed: {e}"),
+            }
+            crate::helperstatus::refresh();
+        });
+    }
+
     fn import_v6_once(&mut self) {
         static TRIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if self.headless || crate::hands_off() || TRIED.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -4541,6 +4577,20 @@ impl App {
         let Some(data) = mdm_ipc::data_dir() else {
             return;
         };
+        if let Some((folders, quiet)) = crate::v6import::pending_sites(&data) {
+            for (site, dir) in folders {
+                if !self.settings.site_folders.iter().any(|(s, _)| *s == site) {
+                    self.settings.site_folders.push((site, dir));
+                }
+            }
+            for site in quiet {
+                if !self.settings.quiet_sites.contains(&site) {
+                    self.settings.quiet_sites.push(site);
+                }
+            }
+            self.dirty = true;
+            tracing::info!("imported Media Downloader 6's per-site folders and choices");
+        }
         let Some(found) = crate::v6import::pending(&data) else {
             return;
         };
@@ -10313,7 +10363,17 @@ impl App {
     /// to is the Video category's folder, the Music category's while a sound-only choice is
     /// chosen (#611; not when the user deleted Music).
     fn video_dialog(&self, page: Option<(&str, mdm_ipc::Command)>) -> crate::videodlg::VideoDialog {
-        let dir = self.settings.save_dir(Category::Video, &self.downloads);
+        // A site's own folder (Tasks → Per-site settings) before the Video category's.
+        let dir = page
+            .as_ref()
+            .and_then(|(page, cmd)| {
+                crate::sites::folder_for(&[
+                    page,
+                    cmd.page_url.as_deref().unwrap_or_default(),
+                    cmd.referer.as_deref().unwrap_or_default(),
+                ])
+            })
+            .unwrap_or_else(|| self.settings.save_dir(Category::Video, &self.downloads));
         let music = (!Category::Music.deleted())
             .then(|| self.settings.save_dir(Category::Music, &self.downloads));
         // ffmpeg, as the shared status has it (read beside the window, helperstatus.rs; none yet
@@ -14588,6 +14648,15 @@ impl App {
             }
             Cmd::ImportUnfinished => self.import_unfinished(),
             // The audio recorder is written in Rust: its window is ours.
+            Cmd::AddExtension => {
+                self.extension = Some(crate::extension::Extension::new());
+            }
+            Cmd::SitesSettings => {
+                self.sites_dialog = Some(crate::sitesdlg::SitesDialog::new(
+                    &self.settings.site_folders,
+                    &self.settings.quiet_sites,
+                ));
+            }
             #[cfg(windows)]
             Cmd::OurTool(crate::ourtools::Tool::Editor) => {
                 if self.media_editor.is_none() {
@@ -15350,6 +15419,17 @@ impl App {
             self.snoozed_finished += 1;
             return;
         }
+        // A site set to finish quietly (Tasks → Per-site settings, sites.rs).
+        if let Some(i) = self.items.iter().find(|i| i.id == id) {
+            let addresses = [
+                i.page.as_deref().unwrap_or_default(),
+                i.referer.as_deref().unwrap_or_default(),
+                i.url.as_str(),
+            ];
+            if crate::sites::quiet(&addresses) {
+                return;
+            }
+        }
         if let Some(i) = self.items.iter().find(|i| i.id == id) {
             self.complete.push(Complete::of(i));
             #[cfg(target_os = "macos")]
@@ -15513,7 +15593,7 @@ impl App {
         }
     }
 
-    fn toolbar_buttons(&self) -> [(Icon, &'static str, bool, Cmd); 12] {
+    fn toolbar_buttons(&self) -> [(Icon, &'static str, bool, Cmd); 15] {
         let picked = self.chosen(None);
         // A finished torrent being shared stops too (#2577).
         // So does a failed one waiting to start again by itself (#2694).
@@ -15527,6 +15607,25 @@ impl App {
         [
             (Icon::AddUrl, "Add URL", true, Cmd::AddUrl),
             (Icon::AddTorrent, "Add Torrent", true, Cmd::OpenTorrentFile),
+            // Ours: the recorders and the editor, next to the adds (Media Downloader 7).
+            (
+                Icon::ScreenRecorder,
+                "Record Screen",
+                true,
+                Cmd::OurTool(crate::ourtools::Tool::Screen),
+            ),
+            (
+                Icon::AudioRecorder,
+                "Record Audio",
+                true,
+                Cmd::OurTool(crate::ourtools::Tool::Audio),
+            ),
+            (
+                Icon::MediaEditor,
+                "Media Editor",
+                true,
+                Cmd::OurTool(crate::ourtools::Tool::Editor),
+            ),
             // i18n: verb: continue the selected downloads
             (Icon::Resume, "Resume", resumable, Cmd::Resume),
             // i18n: verb: stop the selected downloads
@@ -15630,6 +15729,10 @@ impl App {
                     true,
                     false,
                 ),
+                // i18n: Tasks menu: the window that adds Media Downloader's extension to a browser
+                I("Add extension to bro&wser...", Cmd::AddExtension, true, false),
+                // i18n: Tasks menu: each site's own save folder and Download complete choice
+                I("Per-&site settings...", Cmd::SitesSettings, true, false),
                 Sep,
                 I(
                     "Show &drop target",
@@ -18200,6 +18303,18 @@ impl App {
             self.settings.video_subs = subs;
             self.dirty = true;
         }
+        // The browser's quality menu adds without a window: a site's own folder (Tasks →
+        // Per-site settings) is where it goes.
+        if from_menu
+            && let Some(dir) = crate::sites::folder_for(&[
+                add.page.as_str(),
+                add.context.page_url.as_deref().unwrap_or_default(),
+                add.context.referer.as_deref().unwrap_or_default(),
+            ])
+            && let Some(name) = add.dest.file_name()
+        {
+            add.dest = dir.join(name);
+        }
         let (address, selector) = (add.page.clone(), add.selector.clone());
         let page = add.context.page_url.clone().filter(|p| !p.is_empty());
         let duration = add.duration;
@@ -20650,6 +20765,19 @@ impl App {
         {
             self.media_editor = None;
         }
+        if let Some(d) = &mut self.sites_dialog {
+            match d.show(ctx) {
+                Outcome::Open => {}
+                Outcome::Done(saved) => {
+                    self.settings.site_folders = saved.folders;
+                    self.settings.quiet_sites = saved.quiet;
+                    self.dirty = true;
+                    self.sites_dialog = None;
+                }
+                _ => self.sites_dialog = None,
+            }
+        }
+        crate::sites::publish(&self.settings.site_folders, &self.settings.quiet_sites);
         #[cfg(windows)]
         if let Some(d) = &mut self.screen_recorder
             && !matches!(d.show(ctx), Outcome::Open)
@@ -22538,6 +22666,7 @@ impl App {
         }
         self.show_private_notice();
         self.import_v6_once();
+        self.own_ytdlp_once();
         crate::crash::step(crate::crash::Step::Limits);
         self.apply_global_limit();
         // MDM's own helpers kept up to date (#1544), a server's too (its image doesn't hold them).

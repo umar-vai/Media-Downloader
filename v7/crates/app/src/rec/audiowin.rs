@@ -147,28 +147,10 @@ impl AudioRecorder {
         rc: Rect,
         shown: &str,
         items: &[String],
-        open: &mut bool,
+        _open: &mut bool,
         enabled: bool,
     ) -> Option<usize> {
-        let p = ui.painter().clone();
-        winui::combo_frame(&p, rc, *open);
-        winui::fit(
-            ui,
-            &p,
-            rc.min.x + 4.0,
-            rc.min.y + 15.0,
-            shown,
-            if enabled { winui::TEXT() } else { winui::MUTED() },
-            rc.max.x - 20.0,
-            (id, 0),
-        );
-        if enabled && winui::combo_arrow(ui, rc, id, *open).clicked() {
-            *open = !*open;
-        }
-        if *open {
-            return winui::drop_list(ui, &format!("{id}-list"), rc, items, "", open);
-        }
-        None
+        super::dropdown(ui, id, rc, shown, items, enabled)
     }
 
     fn body(&mut self, ui: &mut egui::Ui, o: egui::Pos2) -> Outcome<()> {
@@ -268,10 +250,15 @@ impl AudioRecorder {
         if winui::button(ui, r(o, W - 96.0, 196.0, 80.0, 23.0), "Change...", ButtonKind::Normal, false, None)
             .clicked()
             && idle
-            && let Some(dir) = winui::file_dialog(t("Save recordings to"))
-                .set_directory(&self.settings.output_dir)
-                .pick_folder()
         {
+            // Off the window thread: a dialog held open isn't a frozen window.
+            let title = t("Save recordings to").to_owned();
+            let from = self.settings.output_dir.clone();
+            winui::start_pick(ui.ctx(), "rec-folder-audio", move || {
+                winui::file_dialog(&title).set_directory(&from).pick_folder()
+            });
+        }
+        if let Some(dir) = winui::picked(ui.ctx(), "rec-folder-audio") {
             self.settings.output_dir = dir;
             self.save_settings();
         }

@@ -126,6 +126,49 @@ pub fn pending(data: &Path) -> Option<Found> {
     Some(found)
 }
 
+/// Version 6's per-site choices in its `settings.json` text: each site's folder (its Options →
+/// Save To rules, then the folders its New download window remembered for a site, which came
+/// first there) and the sites set to finish without Download complete.
+pub fn read_sites(json: &str) -> (Vec<(String, String)>, Vec<String>) {
+    let Ok(v) = serde_json::from_str::<Value>(json) else {
+        return Default::default();
+    };
+    let mut lines = v
+        .get("folder_rules")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    if let Some(dirs) = v.get("capture_dirs").and_then(Value::as_object) {
+        for (key, dir) in dirs {
+            if let (Some(site), Some(dir)) = (key.strip_prefix("site:"), dir.as_str()) {
+                lines.push_str(&format!("\n{site} => {dir}"));
+            }
+        }
+    }
+    let quiet = v
+        .get("quiet_done_sites")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    (
+        crate::sites::parse_folders(&lines),
+        crate::sites::parse_quiet(quiet),
+    )
+}
+
+/// Version 6's per-site choices, once (a mark of their own: version 7.0.0 imported the rest
+/// without them).
+pub fn pending_sites(data: &Path) -> Option<(Vec<(String, String)>, Vec<String>)> {
+    let mark = data.join("imported-sites-from-v6");
+    if mark.exists() {
+        return None;
+    }
+    let _ = std::fs::create_dir_all(data);
+    let _ = std::fs::write(&mark, b"1\n");
+    let settings = std::fs::read_to_string(v6_dir()?.join("settings.json")).ok()?;
+    let found = read_sites(&settings);
+    (found != Default::default()).then_some(found)
+}
+
 /// Note that the import ran, with how many downloads came.
 pub fn done(data: &Path, added: usize) {
     let _ = std::fs::create_dir_all(data);
@@ -135,6 +178,23 @@ pub fn done(data: &Path, added: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sites_come_with_the_remembered_folders_last() {
+        let (folders, quiet) = read_sites(
+            r#"{"folder_rules": "pornhub.com => H:\\video\\trans\nyoutube.com => H:\\video",
+                "capture_dirs": {"site:www.pornhub.com": "D:\\video\\trans", "ext:.zip": "H:\\z"},
+                "quiet_done_sites": "pornhub.com, xvideos.com"}"#,
+        );
+        assert_eq!(
+            folders,
+            vec![
+                ("youtube.com".to_owned(), "H:\\video".to_owned()),
+                ("pornhub.com".to_owned(), "D:\\video\\trans".to_owned()),
+            ]
+        );
+        assert_eq!(quiet, vec!["pornhub.com", "xvideos.com"]);
+    }
 
     const HISTORY: &str = r#"{"version": 1, "items": [
         {"status": "completed", "file_path": "D:\\video\\b.mp4", "source_url": "https://example.com/b",

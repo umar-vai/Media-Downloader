@@ -226,6 +226,10 @@ pub struct Settings {
     pub many_connections: bool,
     /// Show the "Download complete" dialog (Options → Downloads).
     pub show_complete: bool,
+    /// A site's own save folder (sites.rs): (site, folder), Tasks → Sites settings.
+    pub site_folders: Vec<(String, String)>,
+    /// The sites whose finished downloads don't bring up Download complete (sites.rs).
+    pub quiet_sites: Vec<String>,
     /// Download complete snoozed until then (unix seconds; its window's Snooze menu, #741):
     /// `show_complete` stays as it is. A snooze until MDM restarts is not saved.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -888,6 +892,8 @@ impl Default for Settings {
             max_connections: 8,
             many_connections: false,
             show_complete: true,
+            site_folders: Vec::new(),
+            quiet_sites: Vec::new(),
             complete_snoozed_until: None,
             hold_popups: true,
             double_click_open: false,

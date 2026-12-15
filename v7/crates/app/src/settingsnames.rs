@@ -352,6 +352,18 @@ pub const NAMES: &[(&str, &str, How)] = &[
         How::Plain,
     ),
     (
+        "site_folders",
+        // i18n: Import settings: Tasks → Sites settings: a site and the folder its downloads go to
+        crate::i18n::mark("Save folder per site"),
+        How::Pair(&How::Plain, &How::Plain),
+    ),
+    (
+        "quiet_sites",
+        // i18n: Import settings: Tasks → Sites settings: the sites whose finished downloads show no Download complete window
+        crate::i18n::mark("Sites without the download complete window"),
+        How::Plain,
+    ),
+    (
         "hold_popups",
         crate::i18n::mark("Don't show pop-ups while a full-screen app or presentation is running"),
         How::Plain,

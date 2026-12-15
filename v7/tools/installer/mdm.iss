@@ -179,6 +179,11 @@ Type: filesandordirs; Name: "{app}\_internal"
 Type: filesandordirs; Name: "{app}\native_desktop"
 Type: files; Name: "{app}\MediaDownloaderUpdater.exe"
 Type: files; Name: "{app}\mpv.exe"
+; Version 6's browser extension (version 7's is in {app}\extension), and the temporary files
+; version 6's updater left.
+Type: filesandordirs; Name: "{app}\browser_extension"
+Type: files; Name: "{app}\MediaDownloaderBrowserCaptureExtension*.zip"
+Type: files; Name: "{app}\tmp*.tmp"
 
 [Files]
 #ifdef HaveTools
