@@ -23,7 +23,13 @@ pub struct Updater {
     pub auto: bool,
     pub state: Arc<Mutex<State>>,
     ctx: egui::Context,
+    /// When the next automatic check is due (the Updates button stays current).
+    next: std::time::Instant,
 }
+
+/// Automatic checks: the first soon after start, then every few hours while the app runs.
+const FIRST_CHECK: std::time::Duration = std::time::Duration::from_secs(15);
+const EVERY: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
 
 /// "7.1.2" > "7.1.0"; "v7.1" == "7.1.0".
 pub fn newer(theirs: &str, ours: &str) -> bool {
@@ -38,16 +44,40 @@ pub fn newer(theirs: &str, ours: &str) -> bool {
 
 impl Updater {
     pub fn new(auto: bool, ctx: egui::Context) -> Self {
-        let u = Updater { auto, state: Default::default(), ctx };
-        if auto {
-            let last = crate::paths::data_dir().join("update-checked");
-            let checked = std::fs::read_to_string(&last).ok().and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(0);
-            if crate::util::now() - checked > 12 * 3600 {
-                let _ = std::fs::write(&last, crate::util::now().to_string());
-                u.check_after(std::time::Duration::from_secs(30));
+        Updater { auto, state: Default::default(), ctx, next: std::time::Instant::now() + FIRST_CHECK }
+    }
+
+    /// Called every frame: an automatic check when one is due (never over a download of the
+    /// update, and never again once a new version was found).
+    pub fn tick(&mut self) {
+        let now = std::time::Instant::now();
+        if !self.auto || now < self.next {
+            return;
+        }
+        self.next = now + EVERY;
+        if matches!(self.get(), State::Idle | State::UpToDate | State::Failed(_)) {
+            let _ = std::fs::write(crate::paths::data_dir().join("update-checked"), crate::util::now().to_string());
+            let quiet = matches!(self.get(), State::Idle);
+            self.check_after(std::time::Duration::ZERO);
+            // A failed automatic check stays quiet: the button just says "Updates".
+            let state = self.state.clone();
+            let ctx = self.ctx.clone();
+            if quiet {
+                std::thread::spawn(move || {
+                    for _ in 0..120 {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                        let mut s = state.lock().unwrap();
+                        match &*s {
+                            State::Checking => continue,
+                            State::Failed(_) => *s = State::Idle,
+                            _ => {}
+                        }
+                        break;
+                    }
+                    ctx.request_repaint();
+                });
             }
         }
-        u
     }
 
     pub fn get(&self) -> State {

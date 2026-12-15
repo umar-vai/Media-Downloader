@@ -1,3 +1,13 @@
+## Media Downloader 7.2.0
+
+- **Open folder** in **Download complete** (and in the list and the preview pane) opens the folder the file was saved in, with the file selected. Before, a folder whose path had spaces opened Documents instead.
+- **Themes**: Options → General → Theme. Light, Dark, Monochrome, Neon, Inverse, Ocean, Forest, Sunset, or Follow Windows (light or dark with Windows). A theme is tried at once; OK keeps it, Cancel goes back.
+- **Updates button** at the toolbar's right end, as in version 6: the app checks for a new version by itself (soon after it starts, then every few hours); when one is out the button turns coloured and says **Update to 7.x**; one click opens the window that downloads and installs it.
+- Search moved to **Ctrl+F**: a search bar opens over the list (Esc or Close hides it).
+- Videos from the browser: when a site gives no video to the signed-in browser's cookies (Instagram's "No video formats found", YouTube's sign-in checks), the app reads the page again without them. On Instagram and Facebook, a video opened over the feed or from a chat is offered from what the browser is playing, so the **Download** button works there too (extension 2.12.0).
+
+After updating, open your browser's extensions page and click the reload icon on **Media Downloader Connector** once (or restart the browser).
+
 ## Media Downloader 7.1.2
 
 - The browser extension works in every Chromium browser (Chrome, Edge, Brave, Arc, Opera, Vivaldi and others): it pairs with the app by itself again. Before, the **Download** button said "bad token" and the app stayed at "Browser: waiting for the extension". Chromium leaves out the extension's identity on some requests; the extension (2.11.2) now sends the kind of request that always carries it.

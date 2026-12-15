@@ -20,6 +20,7 @@ pub enum Icon {
     DragOut,
     Folder,
     FolderOpen,
+    Update,
     // File types (the list and the category tree).
     All,
     Compressed,
@@ -89,6 +90,10 @@ impl Icon {
             Icon::FolderOpen => {
                 r#"<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>"#
             }
+            Icon::Update => concat!(
+                r#"<path d="M12 13v8l-4-4"/><path d="m12 21 4-4"/>"#,
+                r#"<path d="M4.393 15.269A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.436 8.284"/>"#,
+            ),
             Icon::Compressed => concat!(
                 r#"<path d="M10 12v-1"/><path d="M10 18v-2"/><path d="M10 7V6"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>"#,
                 r#"<path d="M15.5 22H18a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v16a2 2 0 0 0 .274 1.01"/><circle cx="10" cy="20" r="2"/>"#,
@@ -123,6 +128,7 @@ impl Icon {
             Icon::Browser => ("#2f7fcf", "#3fa864"),
             Icon::DragOut => ("#f5a623", "#d9661c"),
             Icon::Folder | Icon::FolderOpen | Icon::All => ("#e6a817", "#c77a12"),
+            Icon::Update => ("#2bb3a3", "#3d8ee6"),
             Icon::Compressed => ("#c77a12", "#8a5fd0"),
             Icon::Documents => ("#2f7fcf", "#5b6fd6"),
             Icon::Music => ("#d05f9a", "#8a5fd0"),

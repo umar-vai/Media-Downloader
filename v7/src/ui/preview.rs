@@ -139,7 +139,7 @@ fn one_item(ui: &mut Ui, x0: f32, x1: f32, rc: Rect, item: &Item, live_speed: Op
     let box_h = (w * 9.0 / 16.0).clamp(90.0, 240.0);
     let pic_rc = Rect::from_min_size(pos2(x0, rc.min.y + 12.0), vec2(w, box_h));
     let p = ui.painter().clone();
-    p.rect_filled(pic_rc, CornerRadius::same(6), Color32::from_rgb(0xf3, 0xf5, 0xf8));
+    p.rect_filled(pic_rc, CornerRadius::same(6), winui::pal().picture);
     let shown = key.and_then(|k| picture(&ctx, k));
     match shown {
         Some((tex, icon)) => {
@@ -154,7 +154,7 @@ fn one_item(ui: &mut Ui, x0: f32, x1: f32, rc: Rect, item: &Item, live_speed: Op
             Icon::of_category(item.category()).image(true).paint_at(ui, Rect::from_center_size(pic_rc.center(), vec2(side, side)));
         }
     }
-    p.rect_stroke(pic_rc, CornerRadius::same(6), Stroke::new(1.0_f32, Color32::from_gray(0xdc)), StrokeKind::Inside);
+    p.rect_stroke(pic_rc, CornerRadius::same(6), Stroke::new(1.0_f32, winui::pal().border_soft), StrokeKind::Inside);
     // A finished video or song: a click on the picture plays it.
     let resp = ui.interact(pic_rc, ui.id().with(("preview-pic", item.id)), if here { Sense::click() } else { Sense::hover() });
     if here && matches!(item.category(), util::Category::Video | util::Category::Music) {
