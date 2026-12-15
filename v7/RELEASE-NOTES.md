@@ -1,3 +1,9 @@
+## Media Downloader 7.1.2
+
+- The browser extension works in every Chromium browser (Chrome, Edge, Brave, Arc, Opera, Vivaldi and others): it pairs with the app by itself again. Before, the **Download** button said "bad token" and the app stayed at "Browser: waiting for the extension". Chromium leaves out the extension's identity on some requests; the extension (2.11.2) now sends the kind of request that always carries it.
+
+After updating, open your browser's extensions page and click the reload icon on **Media Downloader Connector** once (or restart the browser).
+
 ## Media Downloader 7.1.1
 
 - The app shows **Browser connected** again: the extension (2.11.1) now checks in with the app every minute, so the status no longer stays at "waiting for the extension" after the app restarts (for example after an update).

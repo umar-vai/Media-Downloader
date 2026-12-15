@@ -76,7 +76,8 @@ async function findPort() {
   const order = cached ? [cached, ...PORTS.filter(p => p !== cached)] : PORTS;
   for (const port of order) {
     try {
-      const r = await fetch(`http://127.0.0.1:${port}/ping`, {cache: "no-store"});
+      // POST: Chromium sends this extension's Origin only then, and the app knows it is us.
+      const r = await fetch(`http://127.0.0.1:${port}/ping`, {method: "POST", cache: "no-store"});
       const j = await r.json();
       if (j && j.app === "Media Downloader") {
         appCapture = j.capture !== false;
@@ -93,7 +94,7 @@ async function findPort() {
 // folder never ends up as "wrong token": it simply pairs again.
 async function pairWithApp(port) {
   try {
-    const r = await fetch(`http://127.0.0.1:${port}/pair`, {cache: "no-store"});
+    const r = await fetch(`http://127.0.0.1:${port}/pair`, {method: "POST", cache: "no-store"});
     const j = await r.json();
     const token = String((j && j.token) || "").trim();
     if (r.ok && token) { await api.storage.local.set({token, pairedAutomatically: true}); return token; }
