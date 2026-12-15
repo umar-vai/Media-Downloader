@@ -208,6 +208,17 @@ function sayHello() {
 }
 sayHello();
 
+// The browser puts this worker to sleep after half a minute of quiet, and the app may have been
+// restarted (an update) meanwhile: a check every minute keeps "Browser connected" true in the
+// app and the "catch downloads" option current here.
+try {
+  api.alarms.create("md-check", {periodInMinutes: 1});
+  api.alarms.onAlarm.addListener(alarm => {
+    if (alarm.name !== "md-check") return;
+    findPort().then(port => { if (port) sayHello(); });
+  });
+} catch (e) {}
+
 function notify(message) {
   try { api.notifications.create({type: "basic", iconUrl: "icon.png", title: "Media Downloader", message}); } catch (e) {}
 }
