@@ -4,6 +4,18 @@ Standalone media-downloader project separated from `the original transcriber rep
 
 The transcriber repository is now focused only on transcription. Downloader-specific desktop/local/cloud files and the Windows build workflow live here.
 
+## Media Downloader 7.1 (Windows, Rust)
+
+Location: `v7/`. One small Rust program: the IDM-style main window and progress window, downloads in
+8 parts that resume, videos through yt-dlp (fetched by the app), Instagram chat videos and Facebook
+videos (video and sound joined), the in-page **Download** button in every browser, a preview pane, the
+**Download complete** window, a screen recorder, an audio recorder and an editor.
+See [v7/RELEASE-NOTES.md](v7/RELEASE-NOTES.md).
+
+- Build and run: `cd v7; cargo run`
+- Release: push a tag `v7.x.y` matching `v7/Cargo.toml`; `.github/workflows/release-v7.yml` builds,
+  signs and publishes it. Locally: `v7/installer/build.ps1` (needs Inno Setup 6).
+
 ## Included apps
 
 ### Desktop app
