@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Media Downloader Connector",
-  "version": "2.11.0",
+  "version": "2.11.1",
   "description": "Downloads with Media Downloader: catches the browser's downloads, adds right-click download options and a Download button on every video.",
   "icons": {
     "128": "icon.png"
@@ -15,16 +15,14 @@
     "webRequest",
     "notifications",
     "declarativeNetRequestWithHostAccess",
-    "webNavigation"
+    "webNavigation",
+    "alarms"
   ],
   "host_permissions": [
     "<all_urls>"
   ],
   "background": {
-    "service_worker": "background.js",
-    "scripts": [
-      "background.js"
-    ]
+    "service_worker": "background.js"
   },
   "content_scripts": [
     {
@@ -53,12 +51,6 @@
         "default": "Alt+O"
       },
       "description": "Send this page to Media Downloader"
-    }
-  },
-  "browser_specific_settings": {
-    "gecko": {
-      "id": "connector@media-downloader.local",
-      "strict_min_version": "115.0"
     }
   }
 }
