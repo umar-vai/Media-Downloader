@@ -1,0 +1,37 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Media Downloader Connector</title>
+<style>
+ body{font:14px Segoe UI,system-ui,sans-serif;max-width:620px;margin:40px auto;padding:0 16px;line-height:1.45}
+ input[type=text],textarea{width:100%;box-sizing:border-box;padding:8px;margin:8px 0;font:13px Consolas,monospace}
+ textarea{min-height:170px}
+ button{padding:8px 18px}
+ h2{font-size:16px;margin-top:28px}
+ .hint{color:#555;font-size:13px}
+ label{display:block;margin:8px 0}
+</style></head><body>
+<h1>Media Downloader Connector</h1>
+<h2>1. Connection</h2>
+<p id="pairstate">Checking the connection to Media Downloader…</p>
+<details><summary class="hint">Pairing token (filled in automatically)</summary>
+<p class="hint">The extension exported by Media Downloader pairs itself. Only paste a token here if you installed the
+extension some other way (Media Downloader → Options → Browser).</p>
+<input type="text" id="token" placeholder="Pairing token" autocomplete="off"></details>
+<h2>2. Download button</h2>
+<label><input type="checkbox" id="overlay"> Show a <b>Download</b> button on videos and audio players (like IDM)</label>
+<h2>3. Catch browser downloads</h2>
+<label><input type="checkbox" id="capture"> When the browser starts downloading a file, download it with
+<b>Media Downloader</b> instead</label>
+<p class="hint">File types to catch (separated by spaces). Leave empty to catch every file.
+If Media Downloader is not running, the browser downloads the file as usual.
+Hold <b>Alt</b> while clicking a link to let the browser download it.</p>
+<input type="text" id="types" spellcheck="false">
+<label>Skip files smaller than <input type="number" id="minsize" min="0" style="width:90px"> KB (0 = catch all sizes)</label>
+<p><button id="resettypes" type="button">Restore the default file types</button></p>
+<h2>4. Blocked sites</h2>
+<p class="hint">The extension does nothing on these sites: no Download button and no stream capture.
+One site per line. <code>example.com</code> also covers <code>www.example.com</code> and every other subdomain.
+Lines that start with <code>#</code> are notes.</p>
+<textarea id="blocked" spellcheck="false" placeholder="# Sites where Media Downloader must never run&#10;netflix.com&#10;bank.example.com"></textarea>
+<p><button id="save">Save</button> <span id="state"></span></p>
+<p class="hint">Reload open tabs after saving so the change applies to them.</p>
+<script src="options.js"></script></body></html>

@@ -1,0 +1,439 @@
+//! Video sites through yt-dlp (run as a program, as version 6 used it as a library): reading a
+//! page's title and qualities, and downloading with the browser's cookies and headers.
+
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Child, Stdio};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use super::tools::{self, command};
+use super::{Live, Request, stopped};
+use crate::model::Item;
+
+/// What a video page holds.
+#[derive(Clone, Debug, Default)]
+pub struct Info {
+    pub title: String,
+    pub duration: f64,
+    /// Heights, highest first: 1080, 720...
+    pub heights: Vec<u32>,
+    pub extractor: String,
+    /// The size of the best video, when the site says it.
+    pub size: Option<u64>,
+    pub playlist_count: usize,
+    /// A picture of the video (a JPEG where the site has one).
+    pub thumbnail: String,
+    pub uploader: String,
+}
+
+fn base_args(item: &Item, url: &str) -> Vec<String> {
+    let mut a: Vec<String> = vec![
+        "--no-config".into(),
+        "--no-warnings".into(),
+        "--encoding".into(),
+        "utf-8".into(),
+        "--no-playlist".into(),
+        "--socket-timeout".into(),
+        "30".into(),
+    ];
+    if !item.cookie_file.is_empty() && std::path::Path::new(&item.cookie_file).is_file() {
+        a.push("--cookies".into());
+        a.push(item.cookie_file.clone());
+    }
+    let referer = if !item.referer.is_empty() { &item.referer } else { &item.page_url };
+    if referer.starts_with("http") && referer != url {
+        a.push("--referer".into());
+        a.push(referer.clone());
+    }
+    for (k, v) in &item.headers {
+        if ["user-agent", "origin", "accept-language"].iter().any(|x| k.eq_ignore_ascii_case(x)) && !v.contains(['\r', '\n']) {
+            a.push("--add-headers".into());
+            a.push(format!("{k}:{v}"));
+        }
+    }
+    if let Some(f) = tools::ffmpeg_here() {
+        a.push("--ffmpeg-location".into());
+        a.push(f.display().to_string());
+    }
+    a
+}
+
+/// Read a page: its title, qualities and size (`yt-dlp -J`).
+pub fn analyze(item: &Item, url: &str) -> Result<Info, String> {
+    let exe = tools::ytdlp(&|_| {})?;
+    let mut c = command(&exe);
+    c.args(base_args(item, url)).arg("-J").arg("--flat-playlist").arg("--").arg(url);
+    let out = run_with_timeout(c, Duration::from_secs(60))?;
+    if !out.0 {
+        return Err(clean_error(&out.2));
+    }
+    let v: serde_json::Value = serde_json::from_str(&out.1).map_err(|_| clean_error(&out.2))?;
+    let mut info = Info {
+        title: v.get("title").and_then(|t| t.as_str()).unwrap_or("").to_string(),
+        duration: v.get("duration").and_then(|d| d.as_f64()).unwrap_or(0.0),
+        extractor: v.get("extractor_key").and_then(|t| t.as_str()).unwrap_or("").to_string(),
+        uploader: v.get("uploader").or_else(|| v.get("channel")).and_then(|t| t.as_str()).unwrap_or("").to_string(),
+        thumbnail: pick_thumbnail(&v),
+        ..Default::default()
+    };
+    if let Some(entries) = v.get("entries").and_then(|e| e.as_array()) {
+        info.playlist_count = entries.len();
+    }
+    let mut best: Option<(u32, u64)> = None;
+    if let Some(formats) = v.get("formats").and_then(|f| f.as_array()) {
+        for f in formats {
+            let h = f.get("height").and_then(|h| h.as_u64()).unwrap_or(0) as u32;
+            let vcodec = f.get("vcodec").and_then(|c| c.as_str()).unwrap_or("");
+            if h > 0 && vcodec != "none" && !info.heights.contains(&h) {
+                info.heights.push(h);
+            }
+            let size = f.get("filesize").or_else(|| f.get("filesize_approx")).and_then(|s| s.as_u64());
+            if let Some(s) = size {
+                if best.is_none_or(|(bh, _)| h >= bh) {
+                    best = Some((h, s));
+                }
+            }
+        }
+    }
+    info.heights.sort_unstable_by(|a, b| b.cmp(a));
+    info.size = best.map(|b| b.1);
+    Ok(info)
+}
+
+/// The video's picture: a JPEG or PNG of a fair size (WebP only when there is nothing else).
+fn pick_thumbnail(v: &serde_json::Value) -> String {
+    let mut best: Option<(i64, String)> = None;
+    if let Some(list) = v.get("thumbnails").and_then(|t| t.as_array()) {
+        for t in list {
+            let Some(url) = t.get("url").and_then(|u| u.as_str()) else { continue };
+            let w = t.get("width").and_then(|w| w.as_i64()).unwrap_or(0);
+            let lower = url.to_lowercase();
+            let webp = lower.contains(".webp") || lower.contains("_webp");
+            // Near 480 px wide is enough for the pane; a WebP counts less.
+            let score = 10_000 - (w - 480).abs() - if webp { 5_000 } else { 0 } - if w == 0 { 3_000 } else { 0 };
+            if best.as_ref().is_none_or(|(b, _)| score > *b) {
+                best = Some((score, url.to_string()));
+            }
+        }
+    }
+    best.map(|b| b.1)
+        .or_else(|| v.get("thumbnail").and_then(|t| t.as_str()).map(String::from))
+        .unwrap_or_default()
+}
+
+fn run_with_timeout(mut c: std::process::Command, limit: Duration) -> Result<(bool, String, String), String> {
+    c.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+    let mut child = c.spawn().map_err(|e| format!("yt-dlp couldn't start: {e}"))?;
+    let out = child.stdout.take();
+    let err = child.stderr.take();
+    let t_out = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(mut o) = out {
+            let _ = std::io::Read::read_to_string(&mut o, &mut s);
+        }
+        s
+    });
+    let t_err = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(mut o) = err {
+            let _ = std::io::Read::read_to_string(&mut o, &mut s);
+        }
+        s
+    });
+    let start = std::time::Instant::now();
+    let ok = loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            break status.success();
+        }
+        if start.elapsed() > limit {
+            kill_tree(&mut child);
+            return Err("Reading the page took too long".into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    Ok((ok, t_out.join().unwrap_or_default(), t_err.join().unwrap_or_default()))
+}
+
+/// yt-dlp's error, short and readable.
+pub fn clean_error(stderr: &str) -> String {
+    let line = stderr
+        .lines()
+        .rev()
+        .find(|l| l.contains("ERROR"))
+        .or_else(|| stderr.lines().rev().find(|l| !l.trim().is_empty()))
+        .unwrap_or("The video could not be read");
+    let line = line.trim().trim_start_matches("ERROR:").trim();
+    // "[instagram] abc: Requested content is not available" → the message.
+    let line = match line.strip_prefix('[') {
+        Some(rest) => rest.split_once("] ").map(|(_, m)| m).unwrap_or(rest),
+        None => line,
+    };
+    let line = match line.split_once(": ") {
+        Some((id, msg)) if !id.contains(' ') && id.len() < 40 => msg,
+        _ => line,
+    };
+    let mut s: String = line.chars().take(300).collect();
+    if s.contains("Sign in") || s.contains("login") || s.contains("cookies") {
+        s.push_str(" (open the page in your browser while signed in, then use its Download button)");
+    }
+    s
+}
+
+/// Version 6's format choice: a height limit, MP4 first, separate audio merged in.
+pub fn format_for(url: &str, quality: &str) -> String {
+    let youtube = crate::settings::host_of(url).contains("youtube.") || url.contains("youtu.be");
+    let height: Option<u32> = quality.trim_end_matches('p').parse().ok();
+    match (youtube, height) {
+        (true, None) => "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b".into(),
+        (true, Some(h)) => format!(
+            "bv*[height<={h}][ext=mp4]+ba[ext=m4a]/b[height<={h}][ext=mp4]/bv*[height<={h}]+ba/b[height<={h}]/bv*+ba/b"
+        ),
+        (false, None) => "bv*+ba/b/bv*".into(),
+        (false, Some(h)) => format!("bv*[height<=?{h}]+ba/b[height<=?{h}]/bv*+ba/b/bv*"),
+    }
+}
+
+pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) -> Result<PathBuf, String> {
+    // A stalled yt-dlp (a proxy or a site that stops sending) is started again: it carries on.
+    let mut r = download_from(req, &req.item.url, live, stop);
+    for _ in 0..2 {
+        if !matches!(&r, Err(e) if e == STALLED) || stopped(stop) {
+            break;
+        }
+        set(live, |l| l.stage = "No data for a while: trying again...".into());
+        r = download_from(req, &req.item.url, live, stop);
+    }
+    match r {
+        Err(e) if !stopped(stop) && !req.item.fallback_url.is_empty() && e != super::STOPPED => {
+            set(live, |l| l.stage = "Trying the page instead...".into());
+            download_from(req, &req.item.fallback_url, live, stop)
+        }
+        other => other,
+    }
+}
+
+const STALLED: &str = "No data came for 90 seconds (the connection stalled). Resume to try again.";
+const STALL_AFTER: Duration = Duration::from_secs(90);
+
+fn set(live: &Arc<Mutex<Live>>, f: impl FnOnce(&mut Live)) {
+    if let Ok(mut l) = live.lock() {
+        f(&mut l);
+    }
+}
+
+fn download_from(req: &Request, url: &str, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) -> Result<PathBuf, String> {
+    let item = &req.item;
+    let exe = tools::ytdlp(&|s| set(live, |l| l.stage = s.to_string()))?;
+    // Joining video and audio needs ffmpeg.
+    let _ = tools::ffmpeg(&|s| set(live, |l| l.stage = s.to_string()));
+    let audio = item.mode == "Audio";
+    let stem = {
+        let n = &item.name;
+        let ext = crate::util::ext_of(n);
+        let known = [".mp4", ".mkv", ".webm", ".mp3", ".m4a", ".opus", ".flac", ".wav", ".mov"];
+        if known.contains(&ext.as_str()) { n[..n.len() - ext.len()].to_string() } else { n.clone() }
+    };
+    let stem = crate::util::clean_filename(&stem, "video").replace('%', "%%");
+    let mut c = command(&exe);
+    c.args(base_args(item, url));
+    c.args(["--newline", "--progress", "--no-quiet", "--no-simulate", "--no-mtime", "--continue"]);
+    c.args(["--concurrent-fragments", &req.connections.clamp(1, 16).to_string()]);
+    c.args(["--progress-template", "download:MDP %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.fragment_index)s %(progress.fragment_count)s %(info.format_id)s"]);
+    c.args(["--print", "after_move:MDFILE %(filepath)s"]);
+    c.args(["-P", &item.folder.display().to_string()]);
+    c.args(["-P", &format!("temp:{}", item.folder.join(".mdtemp").display())]);
+    c.args(["-o", &format!("{stem}.%(ext)s")]);
+    if audio {
+        let codec = match item.audio_format.as_str() {
+            "m4a" | "flac" | "opus" | "wav" | "mp3" => item.audio_format.as_str(),
+            _ => "mp3",
+        };
+        c.args(["-f", "bestaudio/best", "-x", "--audio-format", codec, "--audio-quality", "0"]);
+    } else {
+        c.args(["-f", &format_for(url, &item.quality), "--merge-output-format", "mp4"]);
+    }
+    c.arg("--").arg(url);
+    c.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+    let mut child = c.spawn().map_err(|e| format!("yt-dlp couldn't start: {e}"))?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let errors = Arc::new(Mutex::new(String::new()));
+    let err_thread = {
+        let errors = errors.clone();
+        std::thread::spawn(move || {
+            if let Some(e) = stderr {
+                for line in BufReader::new(e).lines().map_while(Result::ok) {
+                    if let Ok(mut s) = errors.lock() {
+                        s.push_str(&line);
+                        s.push('\n');
+                    }
+                }
+            }
+        })
+    };
+    let file: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+    let child = Arc::new(Mutex::new(child));
+    // Stop kills yt-dlp and its ffmpeg; the parts stay, so Resume carries on.
+    // Any output from yt-dlp counts as alive; joining and converting (no output) are given time.
+    let alive = Arc::new(Mutex::new(Instant::now()));
+    let busy_finishing = Arc::new(AtomicBool::new(false));
+    let stalled = Arc::new(AtomicBool::new(false));
+    {
+        let child = child.clone();
+        let stop = stop.clone();
+        let (alive, busy_finishing, stalled) = (alive.clone(), busy_finishing.clone(), stalled.clone());
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(200));
+                let Ok(mut c) = child.lock() else { break };
+                if matches!(c.try_wait(), Ok(Some(_))) {
+                    break;
+                }
+                if stopped(&stop) {
+                    kill_tree(&mut c);
+                    break;
+                }
+                let quiet = alive.lock().map(|a| a.elapsed()).unwrap_or_default();
+                if quiet > STALL_AFTER && !busy_finishing.load(std::sync::atomic::Ordering::SeqCst) {
+                    stalled.store(true, std::sync::atomic::Ordering::SeqCst);
+                    kill_tree(&mut c);
+                    break;
+                }
+            }
+        });
+    }
+    // Several streams (video, then audio) each count from zero: what finished is added up.
+    let mut streams_done: u64 = 0;
+    let mut last_format = String::new();
+    let mut last_total: u64 = 0;
+    let mut last_done: u64 = 0;
+    let mut last_line = String::new();
+    if let Some(out) = stdout {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            let progress_line = line.starts_with("MDP ");
+            if let Ok(mut a) = alive.lock() {
+                // A progress line counts only when bytes moved (yt-dlp repeats the last one).
+                if !progress_line || line != last_line {
+                    *a = Instant::now();
+                }
+            }
+            if line.starts_with("[Merger]") || line.starts_with("[ExtractAudio]") || line.starts_with("[Fixup") || line.starts_with("[VideoConvertor]") {
+                busy_finishing.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            last_line = line.clone();
+            if let Some(rest) = line.strip_prefix("MDP ") {
+                let f: Vec<&str> = rest.split(' ').collect();
+                let num = |i: usize| f.get(i).and_then(|s| s.parse::<f64>().ok());
+                let done = num(0).unwrap_or(0.0) as u64;
+                let total = num(1).or(num(2)).map(|t| t as u64);
+                let format = f.get(5).copied().unwrap_or("").to_string();
+                if format != last_format && !last_format.is_empty() {
+                    streams_done += last_total.max(last_done);
+                }
+                last_format = format;
+                last_done = done;
+                last_total = total.unwrap_or(0);
+                let (fi, fc) = (num(3), num(4));
+                set(live, |l| {
+                    l.downloaded = streams_done + done;
+                    l.total = total.map(|t| streams_done + t);
+                    l.resumable = Some(true);
+                    l.stage = match (fi, fc) {
+                        (Some(i), Some(c)) if c > 1.0 => format!("Receiving data... (piece {} of {})", i as u64, c as u64),
+                        _ => "Receiving data...".into(),
+                    };
+                    if l.parts.len() != 1 {
+                        l.parts = vec![super::Part::default()];
+                    }
+                    if let Some(p) = l.parts.first_mut() {
+                        p.start = 0;
+                        p.end = l.total.unwrap_or(0);
+                        p.done = l.downloaded;
+                        p.active = true;
+                        p.info = "Receiving data...".into();
+                    }
+                });
+            } else if let Some(p) = line.strip_prefix("MDFILE ") {
+                if let Ok(mut f) = file.lock() {
+                    *f = Some(PathBuf::from(p.trim()));
+                }
+            } else if line.starts_with("[Merger]") {
+                set(live, |l| l.stage = "Joining video and audio...".into());
+            } else if line.starts_with("[ExtractAudio]") {
+                set(live, |l| l.stage = "Converting audio...".into());
+            } else if line.starts_with("[FixupM3u8]") || line.starts_with("[Fixup") {
+                set(live, |l| l.stage = "Finishing the file...".into());
+            } else if line.contains("has already been downloaded") {
+                set(live, |l| l.stage = "Already downloaded".into());
+            }
+        }
+    }
+    let status = loop {
+        if let Ok(mut c) = child.lock() {
+            if let Ok(Some(s)) = c.try_wait() {
+                break Some(s);
+            }
+        } else {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let _ = err_thread.join();
+    let _ = std::fs::remove_dir(item.folder.join(".mdtemp"));
+    if stopped(stop) {
+        return Err(super::STOPPED.into());
+    }
+    if stalled.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(STALLED.into());
+    }
+    let found = file.lock().ok().and_then(|f| f.clone());
+    match (status.map(|s| s.success()), found) {
+        (Some(true), Some(p)) if p.is_file() => Ok(p),
+        (Some(true), _) => Err("yt-dlp finished without a file".into()),
+        _ => Err(clean_error(&errors.lock().map(|e| e.clone()).unwrap_or_default())),
+    }
+}
+
+/// End a program and what it started (yt-dlp's ffmpeg).
+pub fn kill_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        let _ = command(std::path::Path::new("taskkill"))
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .output();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Sites yt-dlp reads as pages (the link itself isn't a file).
+pub fn is_video_page(url: &str) -> bool {
+    let host = crate::settings::host_of(url);
+    const SITES: &[&str] = &[
+        "youtube.com", "youtu.be", "instagram.com", "facebook.com", "fb.watch", "tiktok.com", "twitter.com", "x.com",
+        "vimeo.com", "dailymotion.com", "reddit.com", "twitch.tv", "soundcloud.com", "bilibili.com", "pinterest.com",
+        "linkedin.com", "threads.net", "streamable.com", "rumble.com", "ok.ru", "vk.com", "bandcamp.com",
+    ];
+    SITES.iter().any(|s| host == *s || host.ends_with(&format!(".{s}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_read_short() {
+        assert_eq!(
+            clean_error("WARNING: x\nERROR: [instagram] C1x: Requested content is not available\n"),
+            "Requested content is not available"
+        );
+    }
+
+    #[test]
+    fn youtube_prefers_mp4() {
+        assert!(format_for("https://www.youtube.com/watch?v=x", "720p").starts_with("bv*[height<=720][ext=mp4]"));
+        assert!(format_for("https://vimeo.com/1", "Best available").starts_with("bv*+ba"));
+    }
+}
