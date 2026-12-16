@@ -5,6 +5,7 @@ pub mod hls;
 pub mod http;
 pub mod pair;
 pub mod tools;
+pub mod proxy;
 pub mod ytdlp;
 
 use std::path::PathBuf;
@@ -136,14 +137,12 @@ pub fn start(req: Request, wake: impl Fn() + Send + Sync + 'static) -> Job {
                 }
                 // The captured stream could not be read (expired, or the CDN refused it): the
                 // page it came from, read afresh by yt-dlp.
-                Err(e) if e != STOPPED && !req.item.fallback_url.is_empty() && !stop.load(Ordering::SeqCst) => {
+                Err(e) if e != STOPPED && !page_of(&req.item).is_empty() && !stop.load(Ordering::SeqCst) => {
                     crate::util::log(&format!("download {} failed: {e}; trying the page", req.item.url));
                     let mut page = req.clone();
-                    page.item.url = std::mem::take(&mut page.item.fallback_url);
-                    if let Ok(mut l) = live.lock() {
-                        l.stage = "Trying the page instead...".into();
-                    }
-                    ytdlp::download(&page, &live, &stop)
+                    page.item.url = page_of(&req.item);
+                    page.item.fallback_url.clear();
+                    from_page(&page, &live, &stop)
                 }
                 other => other,
             },
@@ -175,6 +174,52 @@ pub fn start(req: Request, wake: impl Fn() + Send + Sync + 'static) -> Job {
 }
 
 pub const STOPPED: &str = "Stopped";
+
+/// A video from its page, with fresh links: a plain MP4 (Eporner) is fetched by the app's own
+/// engine over many connections, at full speed; anything else, or when that fails, by yt-dlp.
+fn from_page(page: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) -> Result<PathBuf, String> {
+    if let Ok(mut l) = live.lock() {
+        l.stage = "Getting fresh links from the page...".into();
+    }
+    if page.item.mode != "Audio" {
+        if let Ok(Some(link)) = ytdlp::direct_link(&page.item, &page.item.url) {
+            let mut file = page.clone();
+            file.item.url = link;
+            // The pieces counted so far were the stream's: this is a new file.
+            if let Ok(mut l) = live.lock() {
+                l.parts.clear();
+                l.downloaded = 0;
+                l.total = None;
+            }
+            match http::download(&file, live, stop) {
+                Err(e) if e != STOPPED && !stop.load(Ordering::SeqCst) => {
+                    crate::util::log(&format!("download {} failed: {e}; yt-dlp reads the page", file.item.url));
+                }
+                other => return other,
+            }
+        }
+    }
+    if let Ok(mut l) = live.lock() {
+        l.stage = "Trying the page instead...".into();
+        l.parts.clear();
+        l.downloaded = 0;
+    }
+    ytdlp::download(page, live, stop)
+}
+
+/// The page to download a captured stream from when the stream fails: the one given when it
+/// was added, else (a download added by an older version) the page it was caught on, when the
+/// stream comes from that site's own servers.
+fn page_of(item: &crate::model::Item) -> String {
+    if !item.fallback_url.is_empty() {
+        return item.fallback_url.clone();
+    }
+    let page = &item.page_url;
+    if page.starts_with("http") && *page != item.url && ytdlp::same_site(&item.url, page) {
+        return page.clone();
+    }
+    String::new()
+}
 
 /// Show how far joining has got: the bar from 0 to 100 % again, and "`label` 45%".
 pub fn set_join(live: &Arc<Mutex<Live>>, label: &str, frac: f32) {
