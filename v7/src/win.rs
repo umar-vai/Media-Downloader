@@ -269,31 +269,151 @@ pub fn set_start_with_windows(on: bool) {
 /// True when this is the only copy running (a named mutex, kept for the program's life).
 pub fn first_instance() -> bool {
     use windows_sys::Win32::System::Threading::CreateMutexW;
-    let name = wide("Local\\MediaDownloader71");
+    // A copy with a data folder of its own (MD_DATA_DIR) runs beside the usual one.
+    let name = match std::env::var("MD_DATA_DIR") {
+        Ok(d) if !d.is_empty() => {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            d.to_lowercase().hash(&mut h);
+            format!("Local\\MediaDownloader71-{:x}", h.finish())
+        }
+        _ => "Local\\MediaDownloader71".to_string(),
+    };
+    let name = wide(name);
     unsafe {
         let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
         !h.is_null() && GetLastError() != ERROR_ALREADY_EXISTS
     }
 }
 
+// ---- The main window: to the tray and back ----------------------------------------------------
+//
+// A window hidden with ShowWindow(SW_HIDE) gets no WM_PAINT, and the app runs only from its main
+// window's paints: hidden, nothing ran any more. The tray's "Open", a click on the taskbar's
+// pinned icon, the progress windows' buttons, the list's queue all waited for a paint that never
+// came. So "in the tray" is now: minimized (it still paints) and taken off the taskbar.
+
+static MAIN: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+pub fn set_main_window(hwnd: isize) {
+    MAIN.store(hwnd, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn main_window() -> HWND {
+    let h = MAIN.load(std::sync::atomic::Ordering::SeqCst);
+    if h != 0 {
+        return h as HWND;
+    }
+    let t = wide(crate::app::main_title());
+    unsafe { FindWindowW(std::ptr::null(), t.as_ptr()) }
+}
+
+/// The shell's taskbar list (ITaskbarList): its button for a window, added or taken away.
+fn taskbar_button(hwnd: HWND, show: bool) {
+    use windows_sys::Win32::System::Com::{CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx};
+    #[repr(C)]
+    struct Vtbl {
+        _query: usize,
+        _add_ref: usize,
+        release: unsafe extern "system" fn(*mut core::ffi::c_void) -> u32,
+        hr_init: unsafe extern "system" fn(*mut core::ffi::c_void) -> i32,
+        add_tab: unsafe extern "system" fn(*mut core::ffi::c_void, HWND) -> i32,
+        delete_tab: unsafe extern "system" fn(*mut core::ffi::c_void, HWND) -> i32,
+    }
+    let clsid = windows_sys::core::GUID::from_u128(0x56FDF344_FD6D_11D0_958A_006097C9A090);
+    let iid = windows_sys::core::GUID::from_u128(0x56FDF342_FD6D_11D0_958A_006097C9A090);
+    unsafe {
+        CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        let mut obj: *mut core::ffi::c_void = std::ptr::null_mut();
+        if CoCreateInstance(&clsid, std::ptr::null_mut(), CLSCTX_ALL, &iid, &mut obj) < 0 || obj.is_null() {
+            return;
+        }
+        let vtbl = &**(obj as *const *const Vtbl);
+        if (vtbl.hr_init)(obj) >= 0 {
+            if show {
+                (vtbl.add_tab)(obj, hwnd);
+            } else {
+                (vtbl.delete_tab)(obj, hwnd);
+            }
+        }
+        (vtbl.release)(obj);
+    }
+}
+
+/// The main window to the tray: minimized, its taskbar button gone. It keeps running.
+pub fn hide_main() {
+    let hwnd = main_window();
+    if hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        ShowWindow(hwnd, SW_MINIMIZE);
+    }
+    taskbar_button(hwnd, false);
+    // The shell can add the button a moment after the window first shows (a start in the
+    // tray): taken away once more.
+    let h = hwnd as isize;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        if is_minimized_main(h as HWND) {
+            taskbar_button(h as HWND, false);
+        }
+    });
+}
+
+fn is_minimized_main(hwnd: HWND) -> bool {
+    unsafe { IsIconic(hwnd) != 0 }
+}
+
+/// The main window back from the tray (or from minimized), in front. Safe from any thread.
+pub fn show_main() {
+    let hwnd = main_window();
+    if hwnd.is_null() {
+        return;
+    }
+    taskbar_button(hwnd, true);
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        } else {
+            ShowWindow(hwnd, SW_SHOW);
+        }
+    }
+    foreground(hwnd);
+}
+
 /// Bring a window of this process to the front (Windows only lets the program in front do it,
 /// so the thread's input is attached to the foreground one first).
 pub fn force_foreground(title: &str) {
+    let t = wide(title);
+    let hwnd = unsafe { FindWindowW(std::ptr::null(), t.as_ptr()) };
+    if !hwnd.is_null() {
+        foreground(hwnd);
+    }
+}
+
+/// Let any program (the copy already running) take the foreground.
+pub fn allow_foreground() {
+    unsafe {
+        AllowSetForegroundWindow(ASFW_ANY);
+    }
+}
+
+fn foreground(hwnd: HWND) {
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
-    let t = wide(title);
     unsafe {
-        let hwnd = FindWindowW(std::ptr::null(), t.as_ptr());
-        if hwnd.is_null() {
-            return;
-        }
         let fg = GetForegroundWindow();
         let fg_thread = GetWindowThreadProcessId(fg, std::ptr::null_mut());
         let me = GetCurrentThreadId();
         if fg_thread != me {
             windows_sys::Win32::System::Threading::AttachThreadInput(fg_thread, me, 1);
         }
-        ShowWindow(hwnd, SW_RESTORE);
+        // A maximized window stays maximized: only a minimized one is restored.
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        BringWindowToTop(hwnd);
         SetForegroundWindow(hwnd);
         SetFocus(hwnd);
         if fg_thread != me {
@@ -343,6 +463,8 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         if msg == WM_TRAY {
             let ev = (lp & 0xffff) as u32;
             if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
+                // The window comes back at once, whatever the app is doing.
+                show_main();
                 tray_send(TrayEvent::Show);
             } else if ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU {
                 let menu = CreatePopupMenu();
@@ -364,7 +486,10 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, std::ptr::null());
                 DestroyMenu(menu);
                 match id as usize {
-                    ID_SHOW => tray_send(TrayEvent::Show),
+                    ID_SHOW => {
+                        show_main();
+                        tray_send(TrayEvent::Show);
+                    }
                     ID_ADD => tray_send(TrayEvent::AddUrl),
                     ID_SCREEN => tray_send(TrayEvent::ScreenRecorder),
                     ID_AUDIO => tray_send(TrayEvent::AudioRecorder),

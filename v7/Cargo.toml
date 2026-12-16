@@ -25,6 +25,8 @@ rfd = "0.15"
 cpal = "0.16"
 hound = "3.5"
 sha2 = "0.10"
+# The main window's handle (to the tray and back, see win.rs).
+raw-window-handle = "0.6"
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]

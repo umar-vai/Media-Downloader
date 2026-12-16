@@ -251,19 +251,91 @@ fn set(live: &Arc<Mutex<Live>>, f: impl FnOnce(&mut Live)) {
     }
 }
 
+/// The name yt-dlp is given for a download, without its extension.
+fn stem_of(item: &Item) -> String {
+    let n = &item.name;
+    let ext = crate::util::ext_of(n);
+    let known = [".mp4", ".mkv", ".webm", ".mp3", ".m4a", ".opus", ".flac", ".wav", ".mov"];
+    let stem = if known.contains(&ext.as_str()) { n[..n.len() - ext.len()].to_string() } else { n.clone() };
+    crate::util::clean_filename(&stem, "video")
+}
+
+/// yt-dlp's files of this download in its temporary folder (`<stem>.….part`, `.ytdl`,
+/// `.part-FragN`).
+fn temp_files(item: &Item) -> Vec<PathBuf> {
+    let dir = item.folder.join(".mdtemp");
+    let prefix = format!("{}.", stem_of(item));
+    let Ok(rd) = std::fs::read_dir(&dir) else { return Vec::new() };
+    rd.flatten()
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            n.starts_with(&prefix) && (n.contains(".part") || n.ends_with(".ytdl"))
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
+/// Remove what yt-dlp left of this download (the app's own engine downloads it instead).
+pub fn remove_leftovers(item: &Item) {
+    for f in temp_files(item) {
+        let _ = std::fs::remove_file(f);
+    }
+    let _ = std::fs::remove_dir(item.folder.join(".mdtemp"));
+}
+
+/// A stream yt-dlp fetches in pieces keeps its place in a `.ytdl` file. When that file is
+/// broken or gone (Windows shut down, or the program was ended, while yt-dlp wrote it), yt-dlp
+/// starts again from the first piece but adds it to the end of the old `.part`: the file grows
+/// past its real size and the video is broken. Such a `.part` is removed first, so the download
+/// starts clean instead.
+fn drop_broken_resume(item: &Item) -> bool {
+    let files = temp_files(item);
+    let mut dropped = false;
+    for part in files.iter().filter(|f| f.extension().is_some_and(|e| e == "part")) {
+        let name = part.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        // A piece's own file (`x.part-Frag12.part`): not a download.
+        if name.contains(".part-Frag") {
+            continue;
+        }
+        let base = &name[..name.len() - ".part".len()];
+        let ytdl = part.with_file_name(format!("{base}.ytdl"));
+        let frag_prefix = format!("{name}-Frag");
+        let frags: Vec<&PathBuf> = files
+            .iter()
+            .filter(|f| f.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&frag_prefix)))
+            .collect();
+        let state_ok = std::fs::read_to_string(&ytdl)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v.pointer("/downloader/current_fragment/index").and_then(|i| i.as_u64()))
+            .is_some();
+        let pieced = ytdl.exists() || !frags.is_empty();
+        if pieced && !state_ok {
+            crate::util::log(&format!("yt-dlp's place in {name} was lost: starting it again"));
+            let _ = std::fs::remove_file(part);
+            let _ = std::fs::remove_file(&ytdl);
+            for f in frags {
+                let _ = std::fs::remove_file(f);
+            }
+            dropped = true;
+        }
+    }
+    dropped
+}
+
 fn download_from(req: &Request, url: &str, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) -> Result<PathBuf, String> {
     let item = &req.item;
     let exe = tools::ytdlp(&|s| set(live, |l| l.stage = s.to_string()))?;
     // Joining video and audio needs ffmpeg.
     let _ = tools::ffmpeg(&|s| set(live, |l| l.stage = s.to_string()));
     let audio = item.mode == "Audio";
-    let stem = {
-        let n = &item.name;
-        let ext = crate::util::ext_of(n);
-        let known = [".mp4", ".mkv", ".webm", ".mp3", ".m4a", ".opus", ".flac", ".wav", ".mov"];
-        if known.contains(&ext.as_str()) { n[..n.len() - ext.len()].to_string() } else { n.clone() }
-    };
-    let stem = crate::util::clean_filename(&stem, "video").replace('%', "%%");
+    if drop_broken_resume(item) {
+        set(live, |l| {
+            l.downloaded = 0;
+            l.stage = "The saved part was broken: starting again...".into();
+        });
+    }
+    let stem = stem_of(item).replace('%', "%%");
     let mut c = command(&exe);
     c.args(base_args(item, url));
     c.args(["--newline", "--progress", "--no-quiet", "--no-simulate", "--no-mtime", "--continue"]);

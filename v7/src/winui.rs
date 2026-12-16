@@ -396,8 +396,51 @@ pub fn enter_pressed(ui: &Ui) -> bool {
     ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.is_none())
 }
 
+/// A system file dialog owned by the app's window in front (the one whose button was just
+/// clicked). Without an owner it opened under "Download file info", which stays on top of
+/// other windows, and clicking it didn't bring it up.
 pub fn file_dialog(title: &str) -> rfd::FileDialog {
-    rfd::FileDialog::new().set_title(title)
+    let d = rfd::FileDialog::new().set_title(title);
+    #[cfg(windows)]
+    if let Some(owner) = Owner::foreground() {
+        return d.set_parent(&owner);
+    }
+    d
+}
+
+/// A window of this app, as the file dialog's owner.
+#[cfg(windows)]
+struct Owner(std::num::NonZeroIsize);
+
+#[cfg(windows)]
+impl Owner {
+    fn foreground() -> Option<Self> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+        unsafe {
+            let h = GetForegroundWindow();
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, &mut pid);
+            if h.is_null() || pid != std::process::id() {
+                return None;
+            }
+            std::num::NonZeroIsize::new(h as isize).map(Owner)
+        }
+    }
+}
+
+#[cfg(windows)]
+impl raw_window_handle::HasWindowHandle for Owner {
+    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        let raw = raw_window_handle::RawWindowHandle::Win32(raw_window_handle::Win32WindowHandle::new(self.0));
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(raw) })
+    }
+}
+
+#[cfg(windows)]
+impl raw_window_handle::HasDisplayHandle for Owner {
+    fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+        Ok(raw_window_handle::DisplayHandle::windows())
+    }
 }
 
 #[derive(Clone, Default)]
