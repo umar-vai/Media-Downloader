@@ -280,7 +280,8 @@ pub fn cookie_header(file: &std::path::Path, url: &str) -> Option<String> {
     let host = u.host_str()?.to_lowercase();
     let path = u.path();
     let secure = u.scheme() == "https";
-    let mut pairs = Vec::new();
+    // (path length, domain length, name, value) of every cookie that goes with the url.
+    let mut found: Vec<(usize, usize, &str, &str)> = Vec::new();
     for line in text.lines() {
         let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
         if line.starts_with('#') || line.trim().is_empty() {
@@ -293,15 +294,28 @@ pub fn cookie_header(file: &std::path::Path, url: &str) -> Option<String> {
         let domain = f[0].trim_start_matches('.').to_lowercase();
         let host_ok = host == domain || (f[1] == "TRUE" && host.ends_with(&format!(".{domain}")));
         if host_ok && path.starts_with(f[2]) && (f[3] != "TRUE" || secure) {
-            pairs.push(format!("{}={}", f[5], f[6]));
+            found.push((f[2].len(), domain.len(), f[5], f[6]));
         }
     }
+    // Each name once, the most specific first (longest path, then the closest domain), as a
+    // browser sends them. A name sent twice makes Google answer with its sign-in page
+    // (accounts.google.com/CookieMismatch) instead of the file.
+    found.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    let mut seen = std::collections::HashSet::new();
+    let pairs: Vec<String> = found
+        .into_iter()
+        .filter(|(_, _, name, _)| seen.insert(*name))
+        .map(|(_, _, name, value)| format!("{name}={value}"))
+        .collect();
     (!pairs.is_empty()).then(|| pairs.join("; "))
 }
 
 /// The browser's cookies (chrome.cookies objects) as a Netscape cookie file; its path.
 pub fn write_cookie_file(cookies: &[serde_json::Value]) -> Option<PathBuf> {
     let mut lines = vec!["# Netscape HTTP Cookie File".to_string()];
+    // The extension asks for the cookies of the link, the referer and the page, so the same
+    // cookie (a .google.com one, say) can come more than once: keep it once.
+    let mut seen = std::collections::HashSet::new();
     for c in cookies.iter().take(2000) {
         let s = |k: &str| c.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
         let (mut domain, name, value) = (s("domain"), s("name"), s("value"));
@@ -313,6 +327,9 @@ pub fn write_cookie_file(cookies: &[serde_json::Value]) -> Option<PathBuf> {
             domain = format!(".{domain}");
         }
         let path = Some(s("path")).filter(|p| !p.is_empty()).unwrap_or_else(|| "/".into());
+        if !seen.insert((domain.to_lowercase(), path.clone(), name.clone())) {
+            continue;
+        }
         let secure = c.get("secure").and_then(|v| v.as_bool()).unwrap_or(false);
         let mut expires = c.get("expirationDate").and_then(|v| v.as_f64()).unwrap_or(0.0) as i64;
         if expires <= 0 {
@@ -346,6 +363,34 @@ pub fn write_cookie_file(cookies: &[serde_json::Value]) -> Option<PathBuf> {
     let file = dir.join(format!("{}.txt", crate::util::random_hex(8)));
     std::fs::write(&file, lines.join("\n") + "\n").ok()?;
     Some(file)
+}
+
+#[cfg(test)]
+mod cookie_tests {
+    use super::*;
+
+    /// A cookie that came twice goes once; of two with one name, the closest domain wins.
+    #[test]
+    fn each_cookie_once() {
+        let dir = std::env::temp_dir().join(format!("md-cookie-test-{}", crate::util::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("c.txt");
+        std::fs::write(
+            &file,
+            "# Netscape HTTP Cookie File\n\
+             #HttpOnly_.google.com\tTRUE\t/\tTRUE\t0\tSID\ta\n\
+             #HttpOnly_.google.com\tTRUE\t/\tTRUE\t0\tSID\ta\n\
+             .google.com\tTRUE\t/\tTRUE\t0\tOSID\twide\n\
+             drive.usercontent.google.com\tFALSE\t/\tTRUE\t0\tOSID\tnear\n\
+             drive.google.com\tFALSE\t/\tTRUE\t0\tOTHER\tx\n",
+        )
+        .unwrap();
+        let h = cookie_header(&file, "https://drive.usercontent.google.com/download?id=1").unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut got: Vec<&str> = h.split("; ").collect();
+        got.sort();
+        assert_eq!(got, vec!["OSID=near", "SID=a"]);
+    }
 }
 
 #[cfg(test)]
