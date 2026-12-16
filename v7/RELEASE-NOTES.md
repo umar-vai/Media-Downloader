@@ -1,3 +1,11 @@
+## Media Downloader 7.2.1
+
+- The window opens again from the tray icon (click, or right-click → **Open Media Downloader**) and from the pinned taskbar icon. Before, once the window was closed to the tray, the app went on downloading in the background but no longer answered: Open and **Exit** in the tray did nothing, and the progress windows' **Pause**, **Cancel** and **Show details** did not work.
+- Streamed videos whose sound is a separate track (many film sites) are downloaded by the app itself, piece by piece. **Resume** carries on from the pieces already downloaded, also after the computer was shut down. Before, such a download could start again from 0% and add the pieces to the end of the old file, which then grew far past its size and was broken.
+- When a video's saved progress is broken, the download starts clean instead of making a broken file.
+- **Browse...** in **Download file info** opens the folder window on top, not behind the download window.
+- Moving the small windows (progress, Download complete) by dragging them is smooth.
+
 ## Media Downloader 7.2.0
 
 - **Open folder** in **Download complete** (and in the list and the preview pane) opens the folder the file was saved in, with the file selected. Before, a folder whose path had spaces opened Documents instead.
