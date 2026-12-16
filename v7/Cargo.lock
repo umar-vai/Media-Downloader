@@ -1724,7 +1724,7 @@ dependencies = [
 
 [[package]]
 name = "mediadownloader"
-version = "7.2.1"
+version = "7.2.2"
 dependencies = [
  "cpal",
  "ed25519-dalek",
