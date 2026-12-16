@@ -53,6 +53,10 @@ fn base_args(item: &Item, url: &str) -> Vec<String> {
             a.push(format!("{k}:{v}"));
         }
     }
+    // The same way out as the browser and the app's own downloads: Windows' proxy, or direct
+    // ("" also keeps yt-dlp off a proxy that is set but not running).
+    a.push("--proxy".into());
+    a.push(super::proxy::for_url(url).unwrap_or_default());
     if let Some(f) = tools::ffmpeg_here() {
         a.push("--ffmpeg-location".into());
         a.push(f.display().to_string());
@@ -201,6 +205,36 @@ pub fn clean_error(stderr: &str) -> String {
     s
 }
 
+/// The page's video as one plain file link (Eporner's MP4s), for the app's own engine to fetch
+/// over many connections; None when the video comes in pieces or as separate video and sound.
+pub fn direct_link(item: &Item, page: &str) -> Result<Option<String>, String> {
+    match direct_link_once(item, page) {
+        Err(e) if network_hiccup(&e) && super::proxy::avoid(page) => direct_link_once(item, page),
+        other => other,
+    }
+}
+
+fn direct_link_once(item: &Item, page: &str) -> Result<Option<String>, String> {
+    let exe = tools::ytdlp(&|_| {})?;
+    let mut c = command(&exe);
+    c.args(base_args(item, page)).arg("-J").args(["-f", &format_for(page, &item.quality)]).arg("--").arg(page);
+    let out = run_with_timeout(c, Duration::from_secs(90))?;
+    if !out.0 {
+        return Err(clean_error(&out.2));
+    }
+    let v: serde_json::Value = serde_json::from_str(&out.1).map_err(|_| clean_error(&out.2))?;
+    Ok(plain_file_of(&v))
+}
+
+fn plain_file_of(v: &serde_json::Value) -> Option<String> {
+    if v.get("requested_formats").is_some_and(|f| f.as_array().is_some_and(|a| a.len() > 1)) {
+        return None;
+    }
+    let protocol = v.get("protocol").and_then(|p| p.as_str()).unwrap_or("");
+    let url = v.get("url").and_then(|u| u.as_str())?;
+    (protocol == "https" || protocol == "http").then(|| url.to_string())
+}
+
 /// Version 6's format choice: a height limit, MP4 first, separate audio merged in.
 pub fn format_for(url: &str, quality: &str) -> String {
     let youtube = crate::settings::host_of(url).contains("youtube.") || url.contains("youtu.be");
@@ -227,7 +261,9 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
     }
     // A connection that timed out or dropped (a busy VPN or proxy): once more after a pause.
     if matches!(&r, Err(e) if network_hiccup(e)) && !stopped(stop) {
-        set(live, |l| l.stage = "The connection dropped: trying again...".into());
+        // Through the proxy: the next try goes direct.
+        let direct = super::proxy::avoid(&req.item.url);
+        set(live, |l| l.stage = if direct { "The proxy is not answering: trying direct...".into() } else { "The connection dropped: trying again...".into() });
         std::thread::sleep(Duration::from_secs(3));
         if !stopped(stop) {
             r = download_from(req, &req.item.url, live, stop);
@@ -526,14 +562,7 @@ pub fn kill_tree(child: &mut Child) {
 
 /// Two links on one site: `dash-s25-n50-nl-cdn.eporner.com` and `www.eporner.com`.
 pub fn same_site(a: &str, b: &str) -> bool {
-    fn base(url: &str) -> String {
-        let host = crate::settings::host_of(url);
-        let labels: Vec<&str> = host.split('.').collect();
-        // co.uk, com.au...: three labels.
-        let n = if labels.len() >= 3 && labels[labels.len() - 2].len() <= 3 && labels[labels.len() - 1].len() == 2 { 3 } else { 2 };
-        labels[labels.len().saturating_sub(n)..].join(".")
-    }
-    let (x, y) = (base(a), base(b));
+    let (x, y) = (super::proxy::site_of(a), super::proxy::site_of(b));
     x.contains('.') && x == y
 }
 
@@ -566,6 +595,16 @@ mod tests {
         assert!(same_site(cdn, "https://www.eporner.com/video-abc/title/"));
         assert!(!same_site(cdn, "https://www.example.com/watch"));
         assert!(!same_site("https://a.co.uk/x", "https://b.co.uk/y"));
+    }
+
+    #[test]
+    fn a_single_mp4_is_a_plain_file() {
+        let one: serde_json::Value = serde_json::from_str(r#"{"url":"https://cdn/x.mp4","protocol":"https"}"#).unwrap();
+        assert_eq!(plain_file_of(&one).as_deref(), Some("https://cdn/x.mp4"));
+        let hls: serde_json::Value = serde_json::from_str(r#"{"url":"https://cdn/x.m3u8","protocol":"m3u8_native"}"#).unwrap();
+        assert_eq!(plain_file_of(&hls), None);
+        let pair: serde_json::Value = serde_json::from_str(r#"{"requested_formats":[{},{}],"protocol":"https+https"}"#).unwrap();
+        assert_eq!(plain_file_of(&pair), None);
     }
 
     #[test]

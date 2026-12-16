@@ -176,7 +176,7 @@ pub fn strip_disguise(data: &[u8]) -> &[u8] {
 
 pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) -> Result<PathBuf, String> {
     let item = &req.item;
-    let agent = super::http::agent();
+    let mut agent = super::http::agent_for(&item.url);
     let headers = headers_for(item, &item.url);
     let set = |f: &dyn Fn(&mut Live)| {
         if let Ok(mut l) = live.lock() {
@@ -184,7 +184,17 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
         }
     };
     set(&|l| l.stage = "Reading the playlist...".into());
-    let (text, base) = fetch_text(&agent, &item.url, &headers)?;
+    let (text, base) = match fetch_text(&agent, &item.url, &headers) {
+        // The proxy could not reach the site: once more, direct.
+        Err(e) if e.contains("Connection Failed") || e.contains("timed out") => {
+            if !super::proxy::avoid(&item.url) {
+                return Err(e);
+            }
+            agent = super::http::agent_for(&item.url);
+            fetch_text(&agent, &item.url, &headers)?
+        }
+        other => other?,
+    };
     if !text.trim_start().starts_with("#EXTM3U") {
         return Err(format!("{USE_YTDLP} not a playlist"));
     }
@@ -498,7 +508,7 @@ mod tests {
         let file = dir.join("p.part");
         let (l2, f2) = (live.clone(), file.clone());
         let t = std::thread::spawn(move || {
-            get_piece(&crate::engine::http::agent(), &format!("http://127.0.0.1:{port}/p.ts"), &[], &f2, &AtomicBool::new(false), Some(&l2))
+            get_piece(&crate::engine::http::agent_for("http://127.0.0.1/"), &format!("http://127.0.0.1:{port}/p.ts"), &[], &f2, &AtomicBool::new(false), Some(&l2))
         });
         std::thread::sleep(Duration::from_millis(400));
         let mid = live.lock().unwrap().downloaded;

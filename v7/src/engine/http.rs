@@ -16,7 +16,18 @@ use super::{Live, Part, Request, headers_for, stopped};
 const MIN_SPLIT: u64 = 512 * 1024;
 const CHUNK: usize = 64 * 1024;
 
+/// A connection for links in general, through Windows' proxy when one is set (see proxy.rs).
 pub fn agent() -> ureq::Agent {
+    build_agent(super::proxy::any())
+}
+
+/// A connection for `url`: through Windows' proxy, as the browser goes, unless the proxy's
+/// list of exceptions sends that site direct.
+pub fn agent_for(url: &str) -> ureq::Agent {
+    build_agent(super::proxy::for_url(url))
+}
+
+fn build_agent(proxy: Option<String>) -> ureq::Agent {
     let tls = native_tls::TlsConnector::new().map(Arc::new);
     let mut b = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(20))
@@ -24,6 +35,9 @@ pub fn agent() -> ureq::Agent {
         .redirects(10);
     if let Ok(tls) = tls {
         b = b.tls_connector(tls);
+    }
+    if let Some(p) = proxy.and_then(|p| ureq::Proxy::new(p).ok()) {
+        b = b.proxy(p);
     }
     b.build()
 }
@@ -106,7 +120,7 @@ fn probe_of(resp: &ureq::Response) -> Probe {
 /// Ask the server for the file's own name and size (the "Download file info" window, while
 /// it is open).
 pub fn probe(url: &str, item: &crate::model::Item) -> Result<Probe, String> {
-    let agent = agent();
+    let agent = agent_for(url);
     let resp = get(&agent, url, &headers_for(item, url), Some((0, None)))?;
     let mut p = probe_of(&resp);
     if p.name.is_none() {
@@ -157,7 +171,7 @@ pub fn part_path(path: &Path) -> PathBuf {
 
 pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) -> Result<PathBuf, String> {
     let item = &req.item;
-    let agent = agent();
+    let agent = agent_for(&item.url);
     let headers = headers_for(item, &item.url);
     let set = |f: &dyn Fn(&mut Live)| {
         if let Ok(mut l) = live.lock() {

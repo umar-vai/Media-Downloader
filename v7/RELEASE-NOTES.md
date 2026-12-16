@@ -1,3 +1,9 @@
+## Media Downloader 7.3.3
+
+- **Downloads go the same way as your browser.** When Windows is set to use a proxy (a VPN app such as Clash), the app's own downloads now use it too, as yt-dlp already did. Before, the app went around the proxy, so sites that tie a video link to the address that opened the page (Eporner) refused it: "The playlist could not be read: .../na.mp4/master.m3u8: status code 404", or a download stopped partway. With no proxy, or a proxy app that is closed, downloads go direct.
+- **If the proxy doesn't answer for a site, the app goes direct** to that site for the next 10 minutes, instead of failing.
+- **An expired Eporner stream is fetched again from its page, at full speed.** The app reads the page for a fresh MP4 link and downloads it over many connections, like any file. This also works for Eporner downloads added before this version: press **Resume**.
+
 ## Media Downloader 7.3.2
 
 - **Eporner videos download again** on a slow or unsteady connection (a VPN or proxy). Before, one timeout or dropped connection ended the download with "The playlist could not be read" or "Read timed out". The app now tries again after a short pause. If the video caught from the player still can't be read, the app downloads it from the video's page instead, which gives fresh links. The same goes for other sites whose player streams from the site's own servers.
