@@ -225,6 +225,14 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
         set(live, |l| l.stage = "No data for a while: trying again...".into());
         r = download_from(req, &req.item.url, live, stop);
     }
+    // A connection that timed out or dropped (a busy VPN or proxy): once more after a pause.
+    if matches!(&r, Err(e) if network_hiccup(e)) && !stopped(stop) {
+        set(live, |l| l.stage = "The connection dropped: trying again...".into());
+        std::thread::sleep(Duration::from_secs(3));
+        if !stopped(stop) {
+            r = download_from(req, &req.item.url, live, stop);
+        }
+    }
     // A signed-in session can get a page with no video (Instagram's "No video formats found",
     // YouTube's sign-in checks) where the public page has it: once more without the cookies.
     if matches!(&r, Err(e) if formats_missing(e)) && !stopped(stop) && !req.item.cookie_file.is_empty() {
@@ -240,6 +248,14 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
         }
         other => other,
     }
+}
+
+/// A network error that may well pass: a timeout, a dropped connection or handshake.
+fn network_hiccup(e: &str) -> bool {
+    let e = e.to_lowercase();
+    ["timed out", "handshake", "connection reset", "connection aborted", "remotedisconnected", "eof occurred", "temporarily unavailable"]
+        .iter()
+        .any(|m| e.contains(m))
 }
 
 const STALLED: &str = "No data came for 90 seconds (the connection stalled). Resume to try again.";
@@ -508,6 +524,19 @@ pub fn kill_tree(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// Two links on one site: `dash-s25-n50-nl-cdn.eporner.com` and `www.eporner.com`.
+pub fn same_site(a: &str, b: &str) -> bool {
+    fn base(url: &str) -> String {
+        let host = crate::settings::host_of(url);
+        let labels: Vec<&str> = host.split('.').collect();
+        // co.uk, com.au...: three labels.
+        let n = if labels.len() >= 3 && labels[labels.len() - 2].len() <= 3 && labels[labels.len() - 1].len() == 2 { 3 } else { 2 };
+        labels[labels.len().saturating_sub(n)..].join(".")
+    }
+    let (x, y) = (base(a), base(b));
+    x.contains('.') && x == y
+}
+
 /// Sites yt-dlp reads as pages (the link itself isn't a file).
 pub fn is_video_page(url: &str) -> bool {
     let host = crate::settings::host_of(url);
@@ -529,6 +558,20 @@ mod tests {
             clean_error("WARNING: x\nERROR: [instagram] C1x: Requested content is not available\n"),
             "Requested content is not available"
         );
+    }
+
+    #[test]
+    fn cdn_and_page_are_one_site() {
+        let cdn = "https://dash-s25-n50-nl-cdn.eporner.com/hls/v1/1-,720p-av1,.mp4.urlset/master.m3u8?hash=a";
+        assert!(same_site(cdn, "https://www.eporner.com/video-abc/title/"));
+        assert!(!same_site(cdn, "https://www.example.com/watch"));
+        assert!(!same_site("https://a.co.uk/x", "https://b.co.uk/y"));
+    }
+
+    #[test]
+    fn timeouts_are_tried_again() {
+        assert!(network_hiccup("Unable to download webpage: HTTPSConnectionPool(host='www.eporner.com', port=443): Read timed out."));
+        assert!(!network_hiccup("HTTP Error 404: Not Found"));
     }
 
     #[test]
