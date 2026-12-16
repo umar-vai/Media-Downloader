@@ -232,6 +232,10 @@ fn handle(
             .and_then(|l| l.as_array())
             .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
             .unwrap_or_default();
+        // A second start (the pinned taskbar icon, the Start menu): the window comes back at
+        // once, also while the app's window is in the tray.
+        #[cfg(windows)]
+        crate::win::show_main();
         let _ = events.send(Event::Show(links));
         wake();
         return respond(stream, &req, 200, &json!({"ok": true}));

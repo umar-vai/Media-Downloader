@@ -1734,6 +1734,7 @@ dependencies = [
  "hound",
  "image",
  "native-tls",
+ "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",

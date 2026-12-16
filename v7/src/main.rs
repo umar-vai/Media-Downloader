@@ -27,6 +27,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // A start with Windows: the window waits in the tray (see App::update).
     let tray = args.iter().any(|a| a == "--tray" || a == "/startup");
     // The installer, before it replaces the program: the running copy saves and quits.
     if args.iter().any(|a| a.eq_ignore_ascii_case("/exit") || a == "--exit") {
@@ -41,6 +42,9 @@ fn main() {
     // One copy runs: a second start brings the first to the front (with its links).
     #[cfg(windows)]
     if !win::first_instance() {
+        // The running copy may bring its window to the front (Windows lets only the program
+        // in front do that).
+        win::allow_foreground();
         if server::ask_running(&links) {
             return;
         }
@@ -65,9 +69,13 @@ fn main() {
             .with_title(app::main_title())
             .with_inner_size(size)
             .with_min_inner_size([640.0, 380.0])
-            .with_icon(dialogs::app_icon())
-            .with_visible(!tray),
+            .with_icon(dialogs::app_icon()),
         renderer: eframe::Renderer::Glow,
+        // Every window (the list, each progress window, Download complete...) is drawn in the
+        // main window's pass, one after the other. With vsync each waited for the screen's next
+        // refresh, so a frame cost a refresh per open window: moving a progress window (each
+        // move draws a frame) felt heavy and jerky. The app draws only when something changed.
+        vsync: false,
         persist_window: false,
         ..Default::default()
     };

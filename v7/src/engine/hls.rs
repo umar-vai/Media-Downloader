@@ -1,7 +1,9 @@
 //! An HLS stream (.m3u8, what the browser extension catches from a player): its pieces are
 //! fetched in parallel, a piece disguised as a PNG picture is cut back to its video, and ffmpeg
-//! joins them into one MP4 without re-encoding. Anything this doesn't handle (encrypted pieces,
-//! separate audio) goes to yt-dlp instead.
+//! joins them into one MP4 without re-encoding. A separate sound track (EXT-X-MEDIA TYPE=AUDIO)
+//! is fetched the same way and joined in. Each piece is its own file, so Stop and Resume (even
+//! after Windows was shut down) carry on from the pieces already here. Anything this doesn't
+//! handle (encrypted pieces, byte ranges, live streams) goes to yt-dlp instead.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -51,13 +53,29 @@ fn attr<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     None
 }
 
-/// The variant to download from a master playlist: the highest at or under `quality`.
-fn pick_variant(text: &str, base: &str, quality: &str) -> Result<Option<String>, String> {
+/// What to download from a master playlist: the video playlist (the highest at or under
+/// `quality`) and, when the sound is a track of its own, the sound's playlist.
+#[derive(Debug, PartialEq)]
+struct Variant {
+    video: String,
+    audio: Option<String>,
+}
+
+fn pick_variant(text: &str, base: &str, quality: &str) -> Result<Option<Variant>, String> {
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
-    let mut variants: Vec<(u32, u64, String)> = Vec::new();
+    // (height, bandwidth, uri, audio group)
+    let mut variants: Vec<(u32, u64, String, String)> = Vec::new();
+    // (group, default, uri)
+    let mut audios: Vec<(String, bool, String)> = Vec::new();
     for (i, l) in lines.iter().enumerate() {
-        if l.starts_with("#EXT-X-MEDIA:") && attr(l, "TYPE") == Some("AUDIO") && attr(l, "URI").is_some() {
-            return Err(format!("{USE_YTDLP} separate audio"));
+        if let Some(rest) = l.strip_prefix("#EXT-X-MEDIA:") {
+            if attr(rest, "TYPE") == Some("AUDIO") {
+                if let Some(uri) = attr(rest, "URI") {
+                    let group = attr(rest, "GROUP-ID").unwrap_or("").to_string();
+                    let default = attr(rest, "DEFAULT").is_some_and(|d| d.eq_ignore_ascii_case("YES"));
+                    audios.push((group, default, join(base, uri)));
+                }
+            }
         }
         if let Some(rest) = l.strip_prefix("#EXT-X-STREAM-INF:") {
             let height = attr(rest, "RESOLUTION")
@@ -65,12 +83,16 @@ fn pick_variant(text: &str, base: &str, quality: &str) -> Result<Option<String>,
                 .and_then(|h| h.parse().ok())
                 .unwrap_or(0);
             let bw = attr(rest, "BANDWIDTH").and_then(|b| b.parse().ok()).unwrap_or(0);
+            let group = attr(rest, "AUDIO").unwrap_or("").to_string();
             if let Some(uri) = lines[i + 1..].iter().find(|x| !x.is_empty() && !x.starts_with('#')) {
-                variants.push((height, bw, join(base, uri)));
+                variants.push((height, bw, join(base, uri), group));
             }
         }
     }
     if variants.is_empty() {
+        if !audios.is_empty() {
+            return Err(format!("{USE_YTDLP} sound only"));
+        }
         return Ok(None);
     }
     let limit: Option<u32> = quality.trim_end_matches('p').parse().ok();
@@ -78,7 +100,10 @@ fn pick_variant(text: &str, base: &str, quality: &str) -> Result<Option<String>,
     let chosen = limit
         .and_then(|h| variants.iter().find(|v| v.0 > 0 && v.0 <= h))
         .unwrap_or(&variants[0]);
-    Ok(Some(chosen.2.clone()))
+    // The sound of the chosen video's group: its default track, else its first.
+    let in_group: Vec<&(String, bool, String)> = audios.iter().filter(|a| a.0 == chosen.3).collect();
+    let audio = in_group.iter().find(|a| a.1).or(in_group.first()).map(|a| a.2.clone());
+    Ok(Some(Variant { video: chosen.2.clone(), audio }))
 }
 
 struct Media {
@@ -151,48 +176,69 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
     if !text.trim_start().starts_with("#EXTM3U") {
         return Err(format!("{USE_YTDLP} not a playlist"));
     }
-    let (text, base) = match pick_variant(&text, &base, &item.quality)? {
-        Some(v) => fetch_text(&agent, &v, &headers)?,
+    let variant = pick_variant(&text, &base, &item.quality)?;
+    let (text, base) = match &variant {
+        Some(v) => fetch_text(&agent, &v.video, &headers)?,
         None => (text, base),
     };
     if !text.contains("#EXT-X-ENDLIST") {
         return Err(format!("{USE_YTDLP} live stream"));
     }
     let media = read_media(&text, &base)?;
+    let audio_media = match variant.as_ref().and_then(|v| v.audio.as_ref()) {
+        Some(a) => {
+            let (atext, abase) = fetch_text(&agent, a, &headers)?;
+            if !atext.contains("#EXT-X-ENDLIST") {
+                return Err(format!("{USE_YTDLP} live stream"));
+            }
+            Some(read_media(&atext, &abase)?)
+        }
+        None => None,
+    };
     let ffmpeg = super::tools::ffmpeg(&|s| set(&|l| l.stage = s.to_string()))?;
 
     let target = item.path();
     let work = item.folder.join(format!(".{}.mdhls", item.id));
     std::fs::create_dir_all(&work).map_err(|e| format!("Can't write in the folder: {e}"))?;
-    let n = media.pieces.len();
-    let piece_file = |i: usize| work.join(format!("{i:06}.part"));
-    let have: Vec<bool> = (0..n).map(|i| piece_file(i).is_file()).collect();
-    let done_bytes: u64 = (0..n).filter(|&i| have[i]).filter_map(|i| std::fs::metadata(piece_file(i)).ok()).map(|m| m.len()).sum();
+    // What an earlier yt-dlp try of this download left (it can't be used here).
+    super::ytdlp::remove_leftovers(item);
+    // Every piece to fetch, the video's then the sound's, each with its own file.
+    let mut all: Vec<(String, PathBuf)> = media.pieces.iter().enumerate().map(|(i, u)| (u.clone(), work.join(format!("{i:06}.part")))).collect();
+    let video_count = all.len();
+    if let Some(a) = &audio_media {
+        all.extend(a.pieces.iter().enumerate().map(|(i, u)| (u.clone(), work.join(format!("a{i:06}.part")))));
+    }
+    let n = all.len();
+    let have: Vec<bool> = all.iter().map(|(_, f)| f.is_file()).collect();
+    let done_bytes: u64 = all.iter().zip(&have).filter(|(_, h)| **h).filter_map(|((_, f), _)| std::fs::metadata(f).ok()).map(|m| m.len()).sum();
     let done_count = have.iter().filter(|h| **h).count();
     // The size is guessed from the pieces so far, as they come.
     set(&|l| {
         l.downloaded = done_bytes;
-        l.total = None;
+        // The size, guessed from the pieces here (the pieces that come refine it).
+        l.total = (done_count > 0).then(|| (done_bytes as f64 / done_count as f64 * n as f64) as u64);
         l.resumable = Some(true);
         l.stage = format!("Receiving data... ({done_count} of {n} pieces)");
         l.parts = vec![Part { start: 0, end: n as u64, done: done_count as u64, active: true, info: "Receiving data...".into() }];
     });
 
-    if let Some(init) = &media.init {
-        let f = work.join("init.part");
-        if !f.is_file() {
-            get_piece(&agent, init, &headers, &f, stop)?;
+    for (init, name) in [(&media.init, "init.part"), (&audio_media.as_ref().and_then(|a| a.init.clone()), "ainit.part")] {
+        if let Some(init) = init {
+            let f = work.join(name);
+            if !f.is_file() {
+                get_piece(&agent, init, &headers, &f, stop)?;
+            }
         }
     }
 
     let next = Arc::new(AtomicUsize::new(0));
     let finished = Arc::new(AtomicUsize::new(done_count));
     let failure: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-    let pieces = Arc::new(media.pieces);
+    let pieces = Arc::new(all);
     let have = Arc::new(have);
     let mut threads = Vec::new();
     for _ in 0..req.connections.clamp(1, 16) {
-        let (agent, headers, pieces, have, next, finished, failure, live, stop, work) = (
+        let (agent, headers, pieces, have, next, finished, failure, live, stop) = (
             agent.clone(),
             headers.clone(),
             pieces.clone(),
@@ -202,7 +248,6 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
             failure.clone(),
             live.clone(),
             stop.clone(),
-            work.clone(),
         );
         threads.push(std::thread::spawn(move || {
             loop {
@@ -216,10 +261,10 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
                 if have[i] {
                     continue;
                 }
-                let file = work.join(format!("{i:06}.part"));
+                let (url, file) = &pieces[i];
                 let mut tries = 0;
                 loop {
-                    match get_piece(&agent, &pieces[i], &headers, &file, &stop) {
+                    match get_piece(&agent, url, &headers, file, &stop) {
                         Ok(bytes) => {
                             let k = finished.fetch_add(1, Ordering::SeqCst) + 1;
                             if let Ok(mut l) = live.lock() {
@@ -266,36 +311,43 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
         l.stage = "Joining the pieces...".into();
         l.total = Some(l.downloaded);
     });
-    let joined = work.join("joined.media");
-    {
-        let mut out = std::io::BufWriter::new(std::fs::File::create(&joined).map_err(|e| e.to_string())?);
-        let init = work.join("init.part");
+    let concat = |init: &str, files: &[(String, PathBuf)], to: &Path| -> Result<(), String> {
+        let mut out = std::io::BufWriter::new(std::fs::File::create(to).map_err(|e| e.to_string())?);
+        let init = work.join(init);
         if init.is_file() {
             out.write_all(&std::fs::read(&init).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         }
-        for i in 0..n {
-            let data = std::fs::read(piece_file(i)).map_err(|e| format!("A piece is missing: {e}"))?;
+        for (_, f) in files {
+            let data = std::fs::read(f).map_err(|e| format!("A piece is missing: {e}"))?;
             out.write_all(&data).map_err(|e| format!("Can't write the file: {e}"))?;
         }
-        out.flush().map_err(|e| e.to_string())?;
+        out.flush().map_err(|e| e.to_string())
+    };
+    let joined = work.join("joined.media");
+    concat("init.part", &pieces[..video_count], &joined)?;
+    let joined_audio = work.join("joined-audio.media");
+    let with_audio = audio_media.is_some();
+    if with_audio {
+        concat("ainit.part", &pieces[video_count..], &joined_audio)?;
     }
     let tmp = target.with_extension("joining.mp4");
-    let out = super::tools::command(&ffmpeg)
-        .args(["-y", "-v", "error", "-i"])
-        .arg(&joined)
-        .args(["-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart"])
-        .arg(&tmp)
-        .output()
-        .map_err(|e| format!("ffmpeg couldn't start: {e}"))?;
+    let run = |audio_filter: bool| -> Result<std::process::Output, String> {
+        let mut c = super::tools::command(&ffmpeg);
+        c.args(["-y", "-v", "error", "-i"]).arg(&joined);
+        if with_audio {
+            c.arg("-i").arg(&joined_audio).args(["-map", "0:v:0", "-map", "1:a:0"]);
+        }
+        c.args(["-c", "copy"]);
+        if audio_filter {
+            c.args(["-bsf:a", "aac_adtstoasc"]);
+        }
+        c.args(["-movflags", "+faststart"]).arg(&tmp);
+        c.output().map_err(|e| format!("ffmpeg couldn't start: {e}"))
+    };
+    let out = run(true)?;
     if !out.status.success() || !tmp.is_file() {
         // Some streams refuse the audio filter: once more without it.
-        let again = super::tools::command(&ffmpeg)
-            .args(["-y", "-v", "error", "-i"])
-            .arg(&joined)
-            .args(["-c", "copy"])
-            .arg(&tmp)
-            .output()
-            .map_err(|e| e.to_string())?;
+        let again = run(false)?;
         if !again.status.success() {
             return Err(format!("Joining the pieces failed: {}", String::from_utf8_lossy(&again.stderr).trim()));
         }
@@ -354,7 +406,14 @@ mod tests {
     #[test]
     fn the_variant_under_the_quality_is_picked() {
         let m = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=5,RESOLUTION=1920x1080\nhi.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=3,RESOLUTION=1280x720\nmid.m3u8\n";
-        assert_eq!(pick_variant(m, "https://a.com/x/master.m3u8", "720p").unwrap().unwrap(), "https://a.com/x/mid.m3u8");
-        assert_eq!(pick_variant(m, "https://a.com/x/master.m3u8", "Best available").unwrap().unwrap(), "https://a.com/x/hi.m3u8");
+        assert_eq!(pick_variant(m, "https://a.com/x/master.m3u8", "720p").unwrap().unwrap().video, "https://a.com/x/mid.m3u8");
+        assert_eq!(pick_variant(m, "https://a.com/x/master.m3u8", "Best available").unwrap().unwrap().video, "https://a.com/x/hi.m3u8");
+    }
+
+    #[test]
+    fn a_separate_sound_track_is_downloaded_too() {
+        let m = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Hindi\",DEFAULT=NO,URI=\"a_hi.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"English\",DEFAULT=YES,URI=\"a_en.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=3,RESOLUTION=1280x720,AUDIO=\"audio\"\nv720.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=9,RESOLUTION=1920x1080,AUDIO=\"audio\"\nv1080.m3u8\n";
+        let v = pick_variant(m, "https://a.com/x/master.m3u8", "720p").unwrap().unwrap();
+        assert_eq!(v, Variant { video: "https://a.com/x/v720.m3u8".into(), audio: Some("https://a.com/x/a_en.m3u8".into()) });
     }
 }

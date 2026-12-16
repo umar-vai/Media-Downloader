@@ -70,14 +70,25 @@ pub struct App {
     dirty: bool,
     last_save: Instant,
     pub hidden: bool,
+    hidden_at: Instant,
     pub quitting: bool,
     started: bool,
+    frames: u64,
     start_hidden: bool,
     pending_links: Vec<String>,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, start_hidden: bool, links: Vec<String>) -> Self {
+        #[cfg(windows)]
+        {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(h) = cc.window_handle() {
+                if let RawWindowHandle::Win32(w) = h.as_raw() {
+                    crate::win::set_main_window(w.hwnd.get());
+                }
+            }
+        }
         ui::theme::fonts(&cc.egui_ctx);
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let settings = Settings::load();
@@ -130,8 +141,10 @@ impl App {
             dirty: false,
             last_save: Instant::now(),
             hidden: false,
+            hidden_at: Instant::now(),
             quitting: false,
             started: false,
+            frames: 0,
             start_hidden,
             pending_links: links,
         }
@@ -619,21 +632,28 @@ impl App {
 
     pub fn show_window(&mut self, ctx: &egui::Context) {
         self.hidden = false;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         #[cfg(windows)]
+        crate::win::show_main();
+        #[cfg(not(windows))]
         {
-            let title = main_title();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(120));
-                crate::win::force_foreground(&title);
-            });
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
+    /// To the tray. On Windows the window is minimized and taken off the taskbar, not hidden:
+    /// a hidden window is never painted, and the app (the tray's Open, the progress windows,
+    /// the queue) runs from the main window's paints.
     pub fn hide_to_tray(&mut self, ctx: &egui::Context) {
         self.hidden = true;
+        self.hidden_at = Instant::now();
+        #[cfg(windows)]
+        {
+            let _ = ctx;
+            crate::win::hide_main();
+        }
+        #[cfg(not(windows))]
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
     }
 
@@ -955,14 +975,22 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.frames += 1;
         if !self.started {
             self.started = true;
-            if self.start_hidden {
-                self.hide_to_tray(ctx);
-            }
             for l in std::mem::take(&mut self.pending_links) {
                 self.from_link(&l, None, None, "");
             }
+        }
+        // A start with Windows: to the tray once the window is up (eframe shows it after its
+        // first frame).
+        if self.start_hidden && self.frames == 3 {
+            self.start_hidden = false;
+            self.hide_to_tray(ctx);
+        }
+        // Brought back some other way (Alt+Tab): it is no longer in the tray.
+        if self.hidden && self.hidden_at.elapsed() > Duration::from_secs(1) && ctx.input(|i| i.viewport().minimized) == Some(false) {
+            self.show_window(ctx);
         }
         ui::theme::follow_windows(ctx);
         self.update.tick();
