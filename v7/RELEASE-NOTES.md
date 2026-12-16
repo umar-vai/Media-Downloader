@@ -1,3 +1,7 @@
+## Media Downloader 7.3.2
+
+- **Eporner videos download again** on a slow or unsteady connection (a VPN or proxy). Before, one timeout or dropped connection ended the download with "The playlist could not be read" or "Read timed out". The app now tries again after a short pause. If the video caught from the player still can't be read, the app downloads it from the video's page instead, which gives fresh links. The same goes for other sites whose player streams from the site's own servers.
+
 ## Media Downloader 7.3.1
 
 - **Google Drive downloads work again** when the file needs your Google account (a file shared with you, or one of several accounts signed in). Before, the download stopped at once with "The server sent a web page instead of the file": the app sent some of the browser's cookies twice, and Google answered with its sign-in page instead of the file. Each cookie now goes once.
