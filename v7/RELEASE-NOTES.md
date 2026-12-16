@@ -1,3 +1,7 @@
+## Media Downloader 7.3.1
+
+- **Google Drive downloads work again** when the file needs your Google account (a file shared with you, or one of several accounts signed in). Before, the download stopped at once with "The server sent a web page instead of the file": the app sent some of the browser's cookies twice, and Google answered with its sign-in page instead of the file. Each cookie now goes once.
+
 ## Media Downloader 7.3.0
 
 - **Joining has its own progress bar**, as in IDM: once a streamed video's pieces are downloaded, the bar starts again from 0% and fills as the pieces are joined into the file ("Joining the pieces... 45%"). The same goes for joining a video with its sound (Instagram, Facebook).
