@@ -24,6 +24,8 @@ pub struct AudioRecorder {
     speaker_open: bool,
     mic_open: bool,
     rate_open: bool,
+    /// The meters while nothing is recorded.
+    monitor: Option<super::audio::Monitor>,
 }
 
 fn settings_file() -> Option<PathBuf> {
@@ -48,6 +50,7 @@ impl AudioRecorder {
             speaker_open: false,
             mic_open: false,
             rate_open: false,
+            monitor: None,
         }
     }
 
@@ -123,8 +126,25 @@ impl AudioRecorder {
         }
     }
 
+    /// The meters show the chosen sources also before Record: listened to while nothing is
+    /// recorded (the recording's own levels take over while it runs).
+    fn follow_monitor(&mut self) {
+        if self.busy() {
+            self.monitor = None;
+            return;
+        }
+        let st = &self.settings;
+        let mic = st.microphone.as_deref();
+        let speaker = st.speaker.as_deref();
+        if !self.monitor.as_ref().is_some_and(|m| m.is_for(st.system_audio, speaker, mic)) {
+            self.monitor = Some(super::audio::Monitor::open(st.system_audio, speaker, mic));
+        }
+    }
+
     pub fn show(&mut self, ctx: &egui::Context) -> Outcome<()> {
         self.poll();
+        self.follow_monitor();
+        ctx.request_repaint_after(Duration::from_millis(60));
         if self.busy() {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
@@ -204,7 +224,11 @@ impl AudioRecorder {
         }
 
         // Levels.
-        let (sys, mic) = self.session.as_ref().map(Session::levels).unwrap_or_default();
+        let (sys, mic) = match (&self.session, &self.monitor) {
+            (Some(s), _) => s.levels(),
+            (None, Some(m)) => m.levels(),
+            _ => (0.0, 0.0),
+        };
         winui::label(&p, o.x + 16.0, o.y + 130.0, t("System"), true);
         winui::meter(&p, r(o, 90.0, 120.0, W - 106.0, 12.0), sys);
         winui::label(&p, o.x + 16.0, o.y + 150.0, t("Microphone"), true);

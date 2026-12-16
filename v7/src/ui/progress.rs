@@ -75,9 +75,12 @@ impl ProgressWin {
         let drawn = glide.step(now, l.downloaded, &parts, live.is_none());
         let total = l.total.filter(|t| *t > 0);
         let frac = total.map(|t| (drawn.done / t as f64).clamp(0.0, 1.0));
-        let title = match frac {
-            Some(f) => format!("{:.0}% {}", f * 100.0, item.name),
-            None => item.name.clone(),
+        // Joining the pieces (after the download) has a bar of its own, as IDM's merging.
+        let joining = l.join.filter(|_| item.status == Status::Downloading);
+        let title = match (joining, frac) {
+            (Some(j), _) => format!("{:.0}% Joining {}", j * 100.0, item.name),
+            (None, Some(f)) => format!("{:.0}% {}", f * 100.0, item.name),
+            (None, None) => item.name.clone(),
         };
         let h = if self.details { H_DETAILS } else { H };
         let mut action = Action::None;
@@ -138,7 +141,9 @@ impl ProgressWin {
             }
             // The bar.
             let bar = r(o, 20.0, 160.0, W - 40.0, 16.0);
-            if running {
+            if let Some(j) = joining {
+                winui::progress_bar(&p, bar, Some(j), now);
+            } else if running {
                 winui::progress_bar(&p, bar, frac.map(|f| f as f32), now);
             } else {
                 winui::progress_bar(&p, bar, Some(frac.unwrap_or(0.0) as f32), 0.0);

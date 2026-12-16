@@ -39,6 +39,8 @@ pub struct ScreenRecorder {
     open: Option<&'static str>,
     /// The chosen area's frame on screen (an area, not a whole screen, is recorded).
     frame: Option<super::frame::Frame>,
+    /// The meters while nothing is recorded.
+    monitor: Option<super::audio::Monitor>,
 }
 
 fn settings_file() -> Option<PathBuf> {
@@ -81,6 +83,7 @@ impl ScreenRecorder {
             saved: None,
             open: None,
             frame: None,
+            monitor: None,
         }
         .with_frame()
     }
@@ -94,11 +97,36 @@ impl ScreenRecorder {
     /// The area's frame was dragged: record there from now on (the same size, on the same
     /// screen), also in the middle of a recording.
     fn follow_frame(&mut self) {
+        // The frame's own buttons (● REC, Pause, Resume, Stop, ✕).
+        let command = self.frame.as_ref().and_then(|f| f.take_command());
+        if let Some(c) = command {
+            use super::frame::Command as C;
+            match c {
+                C::Record if self.session.is_none() && self.finishing.is_none() && self.picking.is_none() => self.start(),
+                C::Pause => {
+                    if let Some(s) = &mut self.session {
+                        self.status = s.pause().err().unwrap_or_else(|| crate::i18n::t("Paused").to_owned());
+                    }
+                }
+                C::Resume => {
+                    if let Some(s) = &mut self.session {
+                        self.status = s.resume().err().unwrap_or_else(|| crate::i18n::t("Recording").to_owned());
+                    }
+                }
+                C::Stop => self.stop(),
+                C::Forget if self.session.is_none() => {
+                    // The whole screen is recorded again.
+                    self.settings.region = None;
+                    self.frame = None;
+                    self.save_settings();
+                }
+                _ => {}
+            }
+        }
         let Some(frame) = &self.frame else { return };
-        if let Some(s) = &self.session {
-            frame.set_recording(s.state() == State::Recording);
-        } else {
-            frame.set_recording(false);
+        match &self.session {
+            Some(s) => frame.set_status(Some(s.state() == State::Paused), s.elapsed().as_secs() as u32, s.levels()),
+            None => frame.set_status(None, 0, (0.0, 0.0)),
         }
         let Some(moved) = frame.take_moved() else { return };
         let size = match &self.session {
@@ -254,9 +282,26 @@ impl ScreenRecorder {
         }
     }
 
+    /// The meters show the chosen sources also before Record: listened to while nothing is
+    /// recorded (the recording's own levels take over while it runs).
+    fn follow_monitor(&mut self) {
+        if self.busy() {
+            self.monitor = None;
+            return;
+        }
+        let st = &self.settings;
+        let mic = st.microphone.as_deref();
+        let speaker = st.speaker.as_deref();
+        if !self.monitor.as_ref().is_some_and(|m| m.is_for(st.system_audio, speaker, mic)) {
+            self.monitor = Some(super::audio::Monitor::open(st.system_audio, speaker, mic));
+        }
+    }
+
     pub fn show(&mut self, ctx: &egui::Context) -> Outcome<()> {
         self.poll();
         self.follow_frame();
+        self.follow_monitor();
+        ctx.request_repaint_after(Duration::from_millis(60));
         if self.frame.is_some() {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
@@ -408,7 +453,11 @@ impl ScreenRecorder {
         y += 36.0;
 
         // Levels.
-        let (sys, mic) = self.session.as_ref().map(Session::levels).unwrap_or_default();
+        let (sys, mic) = match (&self.session, &self.monitor) {
+            (Some(s), _) => s.levels(),
+            (None, Some(m)) => m.levels(),
+            _ => (0.0, 0.0),
+        };
         winui::label(&p, o.x + 16.0, o.y + y + 10.0, t("System"), true);
         winui::meter(&p, r(o, 110.0, y, W - 126.0, 12.0), sys);
         y += 20.0;
