@@ -7,7 +7,7 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -226,25 +226,29 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
         if let Some(init) = init {
             let f = work.join(name);
             if !f.is_file() {
-                get_piece(&agent, init, &headers, &f, stop)?;
+                get_piece(&agent, init, &headers, &f, stop, None)?;
             }
         }
     }
 
     let next = Arc::new(AtomicUsize::new(0));
     let finished = Arc::new(AtomicUsize::new(done_count));
+    // The bytes of the finished pieces (the size guess); `downloaded` also counts what is
+    // arriving now, so the transfer rate stays steady instead of jumping a piece at a time.
+    let piece_bytes = Arc::new(AtomicU64::new(done_bytes));
     let failure: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let pieces = Arc::new(all);
     let have = Arc::new(have);
     let mut threads = Vec::new();
     for _ in 0..req.connections.clamp(1, 16) {
-        let (agent, headers, pieces, have, next, finished, failure, live, stop) = (
+        let (agent, headers, pieces, have, next, finished, piece_bytes, failure, live, stop) = (
             agent.clone(),
             headers.clone(),
             pieces.clone(),
             have.clone(),
             next.clone(),
             finished.clone(),
+            piece_bytes.clone(),
             failure.clone(),
             live.clone(),
             stop.clone(),
@@ -264,13 +268,13 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
                 let (url, file) = &pieces[i];
                 let mut tries = 0;
                 loop {
-                    match get_piece(&agent, url, &headers, file, &stop) {
+                    match get_piece(&agent, url, &headers, file, &stop, Some(&live)) {
                         Ok(bytes) => {
                             let k = finished.fetch_add(1, Ordering::SeqCst) + 1;
+                            let all = piece_bytes.fetch_add(bytes, Ordering::SeqCst) + bytes;
                             if let Ok(mut l) = live.lock() {
-                                l.downloaded += bytes;
                                 // The whole size, guessed from the average piece so far.
-                                l.total = Some((l.downloaded as f64 / k as f64 * pieces.len() as f64) as u64);
+                                l.total = Some((all as f64 / k as f64 * pieces.len() as f64) as u64);
                                 l.stage = format!("Receiving data... ({k} of {} pieces)", pieces.len());
                                 if let Some(p) = l.parts.first_mut() {
                                     p.done = k as u64;
@@ -361,7 +365,42 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
     Ok(target)
 }
 
-fn get_piece(agent: &ureq::Agent, url: &str, headers: &[(String, String)], file: &Path, stop: &AtomicBool) -> Result<u64, String> {
+/// Fetch a piece into `file`; its size on disk. With `live`, its bytes count in `downloaded`
+/// as they arrive (taken back again when the piece fails).
+fn get_piece(
+    agent: &ureq::Agent,
+    url: &str,
+    headers: &[(String, String)],
+    file: &Path,
+    stop: &AtomicBool,
+    live: Option<&Arc<Mutex<Live>>>,
+) -> Result<u64, String> {
+    let counted = std::cell::Cell::new(0u64);
+    let count = |n: i64| {
+        if let Some(live) = live {
+            if let Ok(mut l) = live.lock() {
+                l.downloaded = (l.downloaded as i64 + n).max(0) as u64;
+            }
+        }
+        counted.set((counted.get() as i64 + n) as u64);
+    };
+    let r = fetch_piece(agent, url, headers, file, stop, &count);
+    match &r {
+        // What the disguise cut off doesn't count.
+        Ok(real) => count(*real as i64 - counted.get() as i64),
+        Err(_) => count(-(counted.get() as i64)),
+    }
+    r
+}
+
+fn fetch_piece(
+    agent: &ureq::Agent,
+    url: &str,
+    headers: &[(String, String)],
+    file: &Path,
+    stop: &AtomicBool,
+    count: &dyn Fn(i64),
+) -> Result<u64, String> {
     let mut r = agent.get(url);
     for (k, v) in headers {
         r = r.set(k, v);
@@ -379,6 +418,7 @@ fn get_piece(agent: &ureq::Agent, url: &str, headers: &[(String, String)], file:
             break;
         }
         data.extend_from_slice(&buf[..n]);
+        count(n as i64);
     }
     let real = strip_disguise(&data);
     let tmp = file.with_extension("tmp");
@@ -408,6 +448,39 @@ mod tests {
         let m = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=5,RESOLUTION=1920x1080\nhi.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=3,RESOLUTION=1280x720\nmid.m3u8\n";
         assert_eq!(pick_variant(m, "https://a.com/x/master.m3u8", "720p").unwrap().unwrap().video, "https://a.com/x/mid.m3u8");
         assert_eq!(pick_variant(m, "https://a.com/x/master.m3u8", "Best available").unwrap().unwrap().video, "https://a.com/x/hi.m3u8");
+    }
+
+    #[test]
+    fn a_piece_counts_as_it_arrives() {
+        use std::io::Write as _;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            let mut req = [0u8; 2048];
+            let _ = std::io::Read::read(&mut c, &mut req);
+            let size = 20 * 65536;
+            let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n");
+            for _ in 0..20 {
+                let _ = c.write_all(&[0u8; 65536]);
+                let _ = c.flush();
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        });
+        let live = Arc::new(Mutex::new(Live::default()));
+        let dir = std::env::temp_dir().join(format!("mdm-piece-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("p.part");
+        let (l2, f2) = (live.clone(), file.clone());
+        let t = std::thread::spawn(move || {
+            get_piece(&crate::engine::http::agent(), &format!("http://127.0.0.1:{port}/p.ts"), &[], &f2, &AtomicBool::new(false), Some(&l2))
+        });
+        std::thread::sleep(Duration::from_millis(400));
+        let mid = live.lock().unwrap().downloaded;
+        let got = t.join().unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(mid > 0 && mid < got, "counted mid-piece: {mid} of {got}");
+        assert_eq!(live.lock().unwrap().downloaded, got);
     }
 
     #[test]
