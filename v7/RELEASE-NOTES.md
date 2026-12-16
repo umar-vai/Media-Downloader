@@ -1,3 +1,7 @@
+## Media Downloader 7.2.2
+
+- The progress window's **Transfer rate** is steady again for streamed videos whose sound is a separate track. In 7.2.1 it jumped between about 1 and 29 MB/s, because a piece's bytes were counted only when the whole piece had arrived; the download itself was not slower. **Downloaded** now also grows smoothly.
+
 ## Media Downloader 7.2.1
 
 - The window opens again from the tray icon (click, or right-click → **Open Media Downloader**) and from the pinned taskbar icon. Before, once the window was closed to the tray, the app went on downloading in the background but no longer answered: Open and **Exit** in the tray did nothing, and the progress windows' **Pause**, **Cancel** and **Show details** did not work.
