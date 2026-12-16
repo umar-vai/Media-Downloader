@@ -134,6 +134,17 @@ pub fn start(req: Request, wake: impl Fn() + Send + Sync + 'static) -> Job {
                 Err(e) if e.starts_with(hls::USE_YTDLP) && !stop.load(Ordering::SeqCst) => {
                     ytdlp::download(&req, &live, &stop)
                 }
+                // The captured stream could not be read (expired, or the CDN refused it): the
+                // page it came from, read afresh by yt-dlp.
+                Err(e) if e != STOPPED && !req.item.fallback_url.is_empty() && !stop.load(Ordering::SeqCst) => {
+                    crate::util::log(&format!("download {} failed: {e}; trying the page", req.item.url));
+                    let mut page = req.clone();
+                    page.item.url = std::mem::take(&mut page.item.fallback_url);
+                    if let Ok(mut l) = live.lock() {
+                        l.stage = "Trying the page instead...".into();
+                    }
+                    ytdlp::download(&page, &live, &stop)
+                }
                 other => other,
             },
             Kind::Video => ytdlp::download(&req, &live, &stop),

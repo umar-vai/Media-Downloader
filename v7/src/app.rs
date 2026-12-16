@@ -222,7 +222,12 @@ impl App {
                 nd.name_guessed = true;
             }
             // A stream the page played: the page is the second try.
-            if nd.page_url.starts_with("http") && nd.page_url != nd.url && engine::ytdlp::is_video_page(&nd.page_url) {
+            // That includes a stream on the page's own site (Eporner's short-lived CDN playlists):
+            // yt-dlp reads fresh links from the page.
+            if nd.page_url.starts_with("http")
+                && nd.page_url != nd.url
+                && (engine::ytdlp::is_video_page(&nd.page_url) || engine::ytdlp::same_site(&nd.url, &nd.page_url))
+            {
                 nd.fallback_url = nd.page_url.clone();
             }
         }

@@ -17,11 +17,23 @@ use super::{Live, Part, Request, headers_for, stopped};
 pub const USE_YTDLP: &str = "use-yt-dlp:";
 
 fn fetch_text(agent: &ureq::Agent, url: &str, headers: &[(String, String)]) -> Result<(String, String), String> {
-    let mut r = agent.get(url);
-    for (k, v) in headers {
-        r = r.set(k, v);
-    }
-    let resp = r.call().map_err(|e| format!("The playlist could not be read: {e}"))?;
+    // A connection that times out or drops during the handshake (a busy VPN or proxy) is
+    // tried again; an answer from the server (403, 404) is not.
+    let mut tries = 0;
+    let resp = loop {
+        let mut r = agent.get(url);
+        for (k, v) in headers {
+            r = r.set(k, v);
+        }
+        match r.call() {
+            Ok(resp) => break resp,
+            Err(ureq::Error::Transport(_)) if tries < 2 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            Err(e) => return Err(format!("The playlist could not be read: {e}")),
+        }
+    };
     let final_url = resp.get_url().to_string();
     let mut s = String::new();
     resp.into_reader().take(16 << 20).read_to_string(&mut s).map_err(|e| e.to_string())?;
