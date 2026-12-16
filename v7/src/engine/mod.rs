@@ -48,6 +48,8 @@ pub struct Live {
     /// How it ended: the file, or why not.
     pub finished: Option<Result<PathBuf, String>>,
     pub active_ms: u64,
+    /// While the pieces are joined into the file (after the download): how far, 0 to 1.
+    pub join: Option<f32>,
 }
 
 pub struct Job {
@@ -163,6 +165,80 @@ pub fn start(req: Request, wake: impl Fn() + Send + Sync + 'static) -> Job {
 
 pub const STOPPED: &str = "Stopped";
 
+/// Show how far joining has got: the bar from 0 to 100 % again, and "`label` 45%".
+pub fn set_join(live: &Arc<Mutex<Live>>, label: &str, frac: f32) {
+    let frac = frac.clamp(0.0, 1.0);
+    if let Ok(mut l) = live.lock() {
+        l.join = Some(frac);
+        l.stage = format!("{label} {:.0}%", frac * 100.0);
+    }
+}
+
+/// Run ffmpeg joining files into `out` while the progress window shows how far it got
+/// (`out`'s size against `expected`, the size of what goes in), as `from`..`to` of the
+/// joining bar. With `faststart` ffmpeg then moves the file's index to its front, which takes
+/// about as long again with no growth to see: that part is reckoned by time.
+#[allow(clippy::too_many_arguments)]
+pub fn run_joining(
+    mut c: std::process::Command,
+    out: &std::path::Path,
+    expected: u64,
+    faststart: bool,
+    live: &Arc<Mutex<Live>>,
+    label: &str,
+    (from, to): (f32, f32),
+    stop: &AtomicBool,
+) -> Result<std::process::Output, String> {
+    use std::process::Stdio;
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut child = c.spawn().map_err(|e| format!("ffmpeg couldn't start: {e}"))?;
+    let err = child.stderr.take();
+    let reader = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        if let Some(mut e) = err {
+            let _ = std::io::Read::read_to_end(&mut e, &mut v);
+        }
+        v
+    });
+    let start = Instant::now();
+    let (mut last_size, mut still, mut written_in): (u64, u32, Option<Duration>) = (0, 0, None);
+    let status = loop {
+        if let Ok(Some(st)) = child.try_wait() {
+            break st;
+        }
+        if stopped(stop) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(out);
+            return Err(STOPPED.into());
+        }
+        let size = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0);
+        let written = (size as f64 / expected.max(1) as f64).min(1.0) as f32;
+        // Writing is over once the file stops growing for a moment.
+        if size > 0 && size == last_size {
+            still += 1;
+            if still >= 3 && written_in.is_none() && faststart && written > 0.5 {
+                written_in = Some(start.elapsed());
+            }
+        } else {
+            still = 0;
+        }
+        last_size = size;
+        let frac = match (faststart, written_in) {
+            (false, _) => written * 0.99,
+            (true, None) => written * 0.6,
+            (true, Some(w)) => 0.6 + 0.39 * ((start.elapsed() - w).as_secs_f32() / w.as_secs_f32().max(0.5)).min(1.0),
+        };
+        set_join(live, label, from + (to - from) * frac);
+        std::thread::sleep(Duration::from_millis(150));
+    };
+    let stderr = reader.join().unwrap_or_default();
+    if status.success() {
+        set_join(live, label, to);
+    }
+    Ok(std::process::Output { status, stdout: Vec::new(), stderr })
+}
+
 pub fn stopped(stop: &AtomicBool) -> bool {
     stop.load(Ordering::SeqCst)
 }
@@ -270,4 +346,89 @@ pub fn write_cookie_file(cookies: &[serde_json::Value]) -> Option<PathBuf> {
     let file = dir.join(format!("{}.txt", crate::util::random_hex(8)));
     std::fs::write(&file, lines.join("\n") + "\n").ok()?;
     Some(file)
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::*;
+
+    /// ffmpeg's joining shows on the bar, rising to 100 % (skipped without ffmpeg on PATH).
+    #[test]
+    fn joining_shows_how_far_it_got() {
+        let Some(ffmpeg) = std::env::var_os("PATH").and_then(|p| {
+            std::env::split_paths(&p)
+                .map(|d| d.join("ffmpeg.exe"))
+                .find(|f| f.is_file())
+        }) else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("md-join-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("in.mp4");
+        let made = tools::command(&ffmpeg)
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=1280x720:rate=30",
+                "-t",
+                "20",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-qp",
+                "0",
+            ])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let out = dir.join("out.mp4");
+        let mut c = tools::command(&ffmpeg);
+        c.args(["-y", "-v", "error", "-i"])
+            .arg(&src)
+            .args(["-c", "copy", "-movflags", "+faststart"])
+            .arg(&out);
+        let live = Arc::new(Mutex::new(Live::default()));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (l2, s2) = (live.clone(), seen.clone());
+        let done = Arc::new(AtomicBool::new(false));
+        let d2 = done.clone();
+        let watcher = std::thread::spawn(move || {
+            while !d2.load(Ordering::Relaxed) {
+                if let Some(j) = l2.lock().unwrap().join {
+                    s2.lock().unwrap().push(j);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let size = std::fs::metadata(&src).unwrap().len();
+        let o = run_joining(
+            c,
+            &out,
+            size,
+            true,
+            &live,
+            "Joining...",
+            (0.0, 1.0),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        done.store(true, Ordering::Relaxed);
+        watcher.join().unwrap();
+        assert!(o.status.success());
+        let l = live.lock().unwrap();
+        assert_eq!(l.join, Some(1.0));
+        assert_eq!(l.stage, "Joining... 100%");
+        let seen = seen.lock().unwrap();
+        assert!(
+            seen.windows(2).all(|w| w[0] <= w[1]),
+            "never goes back: {seen:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

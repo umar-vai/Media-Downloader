@@ -311,19 +311,31 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
     }
 
     // One stream of all pieces, then ffmpeg makes it an MP4.
-    set(&|l| {
-        l.stage = "Joining the pieces...".into();
-        l.total = Some(l.downloaded);
-    });
+    // Joining has a bar of its own (as IDM's): the pieces into one stream (the first 40 %),
+    // then ffmpeg's MP4 (the rest).
+    const LABEL: &str = "Joining the pieces...";
+    set(&|l| l.total = Some(l.downloaded));
+    super::set_join(live, LABEL, 0.0);
+    let size_of = |f: &Path| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+    let all_bytes: u64 = pieces.iter().map(|(_, f)| size_of(f)).sum::<u64>() + size_of(&work.join("init.part")) + size_of(&work.join("ainit.part"));
+    let written = std::cell::Cell::new(0u64);
     let concat = |init: &str, files: &[(String, PathBuf)], to: &Path| -> Result<(), String> {
         let mut out = std::io::BufWriter::new(std::fs::File::create(to).map_err(|e| e.to_string())?);
         let init = work.join(init);
+        let mut add = |data: &[u8]| -> Result<(), String> {
+            out.write_all(data).map_err(|e| format!("Can't write the file: {e}"))?;
+            written.set(written.get() + data.len() as u64);
+            super::set_join(live, LABEL, 0.4 * written.get() as f32 / all_bytes.max(1) as f32);
+            Ok(())
+        };
         if init.is_file() {
-            out.write_all(&std::fs::read(&init).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            add(&std::fs::read(&init).map_err(|e| e.to_string())?)?;
         }
         for (_, f) in files {
-            let data = std::fs::read(f).map_err(|e| format!("A piece is missing: {e}"))?;
-            out.write_all(&data).map_err(|e| format!("Can't write the file: {e}"))?;
+            if stopped(stop) {
+                return Err(super::STOPPED.into());
+            }
+            add(&std::fs::read(f).map_err(|e| format!("A piece is missing: {e}"))?)?;
         }
         out.flush().map_err(|e| e.to_string())
     };
@@ -335,6 +347,7 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
         concat("ainit.part", &pieces[video_count..], &joined_audio)?;
     }
     let tmp = target.with_extension("joining.mp4");
+    let expected = size_of(&joined) + if with_audio { size_of(&joined_audio) } else { 0 };
     let run = |audio_filter: bool| -> Result<std::process::Output, String> {
         let mut c = super::tools::command(&ffmpeg);
         c.args(["-y", "-v", "error", "-i"]).arg(&joined);
@@ -346,7 +359,7 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
             c.args(["-bsf:a", "aac_adtstoasc"]);
         }
         c.args(["-movflags", "+faststart"]).arg(&tmp);
-        c.output().map_err(|e| format!("ffmpeg couldn't start: {e}"))
+        super::run_joining(c, &tmp, expected, true, live, LABEL, (0.4, 1.0), stop)
     };
     let out = run(true)?;
     if !out.status.success() || !tmp.is_file() {

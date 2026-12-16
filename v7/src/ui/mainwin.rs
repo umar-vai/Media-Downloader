@@ -598,7 +598,11 @@ fn figures(app: &mut App, item: &Item, now: f64) -> (RowFigures, bool) {
             let d = g.step(now, l.downloaded, &parts, false);
             busy = d.busy;
             let total = l.total.filter(|t| *t > 0);
-            let fraction = total.map(|t| (d.done / t as f64).clamp(0.0, 1.0));
+            // Joining (after the download): the bar shows how far that has got.
+            let fraction = match l.join {
+                Some(j) => Some(j as f64),
+                None => total.map(|t| (d.done / t as f64).clamp(0.0, 1.0)),
+            };
             let left = match (total, l.speed > 1.0) {
                 (Some(t), true) => util::duration(t.saturating_sub(l.downloaded) as f64 / l.speed),
                 _ => String::new(),

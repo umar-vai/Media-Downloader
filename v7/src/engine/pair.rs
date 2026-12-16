@@ -85,18 +85,27 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
         }
     };
 
-    set(live, |l| l.stage = "Joining video and sound...".into());
     let target = item.path();
     let joined = item.folder.join(format!(".{}.joined.mp4", item.id));
-    let out = tools::command(&ffmpeg)
-        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+    let size = |f: &PathBuf| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+    let expected = size(&video) + size(&audio);
+    let mut c = tools::command(&ffmpeg);
+    c.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(&video)
         .arg("-i")
         .arg(&audio)
         .args(["-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart"])
-        .arg(&joined)
-        .output()
-        .map_err(|e| format!("ffmpeg couldn't start: {e}"))?;
+        .arg(&joined);
+    let out = match super::run_joining(c, &joined, expected, true, live, "Joining video and sound...", (0.0, 1.0), stop) {
+        Ok(o) => o,
+        Err(e) => {
+            if e == super::STOPPED {
+                cleanup(&Ok(video.clone()));
+                cleanup(&Ok(audio.clone()));
+            }
+            return Err(e);
+        }
+    };
     if !out.status.success() || !joined.is_file() {
         let _ = std::fs::remove_file(&joined);
         let err = String::from_utf8_lossy(&out.stderr);

@@ -203,6 +203,83 @@ impl Track {
     }
 }
 
+/// The sound sources' levels while nothing is recorded (the recorders' meters), so it is plain
+/// before Record that the microphone and the system sound are heard. Nothing is written.
+pub struct Monitor {
+    key: (bool, Option<String>, Option<String>),
+    system: Option<Meter>,
+    mic: Option<Meter>,
+}
+
+struct Meter {
+    _stream: cpal::Stream,
+    /// The loudest sample of the last block and when it came.
+    level: Arc<std::sync::Mutex<(f32, Instant)>>,
+}
+
+impl Meter {
+    fn open(loopback: bool, device: Option<&str>) -> Result<Meter, String> {
+        let dev = find(loopback, device)?;
+        let config = if loopback { dev.default_output_config() } else { dev.default_input_config() }.map_err(|e| e.to_string())?;
+        let format = config.sample_format();
+        let stream_config: cpal::StreamConfig = config.into();
+        let level = Arc::new(std::sync::Mutex::new((0f32, Instant::now())));
+        let err_fn = |e| crate::util::log(&format!("audio meter: {e}"));
+        macro_rules! input {
+            ($t:ty, $conv:expr) => {{
+                let level = level.clone();
+                dev.build_input_stream(
+                    &stream_config,
+                    move |data: &[$t], _: &cpal::InputCallbackInfo| {
+                        let peak = data.iter().fold(0f32, |m, s| m.max(($conv(*s) as f32).abs())).min(1.0);
+                        if let Ok(mut l) = level.lock() {
+                            *l = (peak, Instant::now());
+                        }
+                    },
+                    err_fn,
+                    None,
+                )
+            }};
+        }
+        let stream = match format {
+            cpal::SampleFormat::F32 => input!(f32, |s: f32| s),
+            cpal::SampleFormat::I16 => input!(i16, |s: i16| s as f32 / 32768.0),
+            cpal::SampleFormat::I32 => input!(i32, |s: i32| s as f32 / 2_147_483_648.0),
+            cpal::SampleFormat::U16 => input!(u16, |s: u16| (s as f32 - 32768.0) / 32768.0),
+            other => return Err(format!("Unsupported sound format {other}")),
+        }
+        .map_err(|e| e.to_string())?;
+        stream.play().map_err(|e| e.to_string())?;
+        Ok(Meter { _stream: stream, level })
+    }
+
+    fn level(&self) -> f32 {
+        // A source that sends nothing (the system sound, when nothing plays) is silent.
+        self.level.lock().map(|l| if l.1.elapsed() > Duration::from_millis(300) { 0.0 } else { l.0 }).unwrap_or(0.0)
+    }
+}
+
+impl Monitor {
+    /// Listen to the system sound (when `system`) and the microphone (when one is chosen).
+    pub fn open(system: bool, speaker: Option<&str>, mic: Option<&str>) -> Monitor {
+        Monitor {
+            key: (system, speaker.map(str::to_owned), mic.map(str::to_owned)),
+            system: system.then(|| Meter::open(true, speaker).ok()).flatten(),
+            mic: mic.and_then(|m| Meter::open(false, Some(m)).ok()),
+        }
+    }
+
+    /// Listening to these sources already.
+    pub fn is_for(&self, system: bool, speaker: Option<&str>, mic: Option<&str>) -> bool {
+        self.key.0 == system && self.key.1.as_deref() == speaker && self.key.2.as_deref() == mic
+    }
+
+    /// (system, microphone), 0 to 1.
+    pub fn levels(&self) -> (f32, f32) {
+        (self.system.as_ref().map_or(0.0, Meter::level), self.mic.as_ref().map_or(0.0, Meter::level))
+    }
+}
+
 /// Write the blocks that come into a WAV file until `stop`; a loopback source's quiet stretches
 /// (no blocks at all) become silence, so the file keeps up with the clock.
 fn write_wav(
