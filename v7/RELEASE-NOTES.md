@@ -1,3 +1,9 @@
+## Media Downloader 7.3.0
+
+- **Joining has its own progress bar**, as in IDM: once a streamed video's pieces are downloaded, the bar starts again from 0% and fills as the pieces are joined into the file ("Joining the pieces... 45%"). The same goes for joining a video with its sound (Instagram, Facebook).
+- **Screen recorder: buttons on the recording area.** The bar over a chosen area has **● REC**, the area's size and **✕** (record the whole screen again). While recording it shows the time, **Pause/Resume**, **Stop** and the microphone's and system sound's levels. Drag the bar to move the area, as before.
+- **Level meters before recording.** In the audio and screen recorders the **Microphone** and **System** meters move as soon as the window is open, so you can see the sound is heard before you press Record. Nothing is recorded until then.
+
 ## Media Downloader 7.2.2
 
 - The progress window's **Transfer rate** is steady again for streamed videos whose sound is a separate track. In 7.2.1 it jumped between about 1 and 29 MB/s, because a piece's bytes were counted only when the whole piece had arrived; the download itself was not slower. **Downloaded** now also grows smoothly.
