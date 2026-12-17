@@ -253,6 +253,9 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
         .truncate(false)
         .open(&tmp)
         .map_err(|e| format!("Can't write the file: {e}"))?;
+    // Sparse first: else Windows fills the whole file with zeros up to where a part writes
+    // (gigabytes, on a slow disk), and every connection waits on it at a few bytes a second.
+    make_sparse(&file);
     if file.metadata().map(|m| m.len()).unwrap_or(0) != total {
         file.set_len(total).map_err(|e| format!("Not enough room on the disk: {e}"))?;
     }
@@ -511,6 +514,31 @@ fn fetch_part(
     }
 }
 
+/// Mark the file sparse, so writing far into it does not first fill the gap with zeros.
+#[cfg(windows)]
+fn make_sparse(file: &File) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::FSCTL_SET_SPARSE;
+    let mut got = 0u32;
+    // Not every drive can (FAT32, exFAT): the download still works there, only slower to start.
+    unsafe {
+        DeviceIoControl(
+            file.as_raw_handle() as _,
+            FSCTL_SET_SPARSE,
+            std::ptr::null(),
+            0,
+            std::ptr::null_mut(),
+            0,
+            &mut got,
+            std::ptr::null_mut(),
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn make_sparse(_file: &File) {}
+
 #[cfg(windows)]
 fn write_at(file: &File, buf: &[u8], mut at: u64) -> std::io::Result<()> {
     use std::os::windows::fs::FileExt;
@@ -540,6 +568,23 @@ mod tests {
             disposition_name("attachment; filename=x.zip; filename*=UTF-8''%E0%A6%95.zip").unwrap(),
             "ক.zip"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn writing_far_into_a_big_file_does_not_wait_for_zeros() {
+        let path = std::env::temp_dir().join(format!("md-sparse-{}.mdpart", std::process::id()));
+        let file = OpenOptions::new().create(true).read(true).write(true).truncate(true).open(&path).unwrap();
+        make_sparse(&file);
+        let size = 6u64 << 30;
+        file.set_len(size).unwrap();
+        let t = std::time::Instant::now();
+        write_at(&file, &[7u8; CHUNK], size - CHUNK as u64).unwrap();
+        file.sync_all().unwrap();
+        let took = t.elapsed();
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+        assert!(took < Duration::from_secs(2), "a write at 6 GB took {took:?}");
     }
 
     #[test]
