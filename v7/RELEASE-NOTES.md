@@ -1,3 +1,7 @@
+## Media Downloader 7.3.4
+
+- **Big files no longer stall at a few bytes a second.** Downloading a large file (several GB) to a slow drive, such as a USB hard disk, sat at "Receiving data..." with a transfer rate of a few bytes a second and a time left of thousands of hours. Windows was filling the whole file with zeros before the app could write the later parts. The app now asks Windows to skip that, so every connection starts writing at once. Downloads that are stuck this way get the fix too: press **Resume**.
+
 ## Media Downloader 7.3.3
 
 - **Downloads go the same way as your browser.** When Windows is set to use a proxy (a VPN app such as Clash), the app's own downloads now use it too, as yt-dlp already did. Before, the app went around the proxy, so sites that tie a video link to the address that opened the page (Eporner) refused it: "The playlist could not be read: .../na.mp4/master.m3u8: status code 404", or a download stopped partway. With no proxy, or a proxy app that is closed, downloads go direct.
