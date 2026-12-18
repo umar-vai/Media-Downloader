@@ -141,6 +141,23 @@ function cleanTitle(title) {
   return text.replace(/^watch\s+/i, "").replace(/\s+online(\s+free)?$/i, "").replace(/\s+in\s+(full\s+)?hd$/i, "").slice(0, 180);
 }
 
+// Anime sites switch episodes without loading a new page: the address becomes ".../ep-1" but
+// the tab's title keeps the episode opened first ("... Episode 12 ..."). The episode in the
+// address wins. Only the path counts: "?ep=" is often a site's own id, not the number.
+function episodeOf(pageUrl) {
+  let path = "";
+  try { path = decodeURIComponent(new URL(pageUrl).pathname); } catch (e) { return ""; }
+  const m = /(?:^|[\/_-])(?:ep|episode)[-_/]?(\d{1,4})(?=$|[\/_.-])/i.exec(path);
+  return m ? String(Number(m[1])) : "";
+}
+function withEpisode(title, pageUrl) {
+  const ep = episodeOf(pageUrl);
+  if (!ep || !title) return title;
+  const re = /\b(episode|ep\.?)(\s*)(\d{1,4})\b/i;
+  if (re.test(title)) return title.replace(re, (all, word, space) => word + (space || " ") + ep);
+  return title + " Episode " + ep;
+}
+
 // payload: {url, referer, headers, title, quality, mode, pageUrl, kind, fileName, nameGuessed, fileSize, mime}
 async function sendToApp(payload) {
   const seen = new Set();
@@ -915,7 +932,8 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const samePage = !!here && (!streamPage || here.split("#")[0] === streamPage.split("#")[0]);
       const liveTitle = samePage ? cleanTitle(fresh && fresh.title) : "";
       const pageUrl = samePage ? here : streamPage;
-      sendToApp({...item, pageUrl, title: liveTitle || item.title || msg.title || ""}).then(sendResponse);
+      const title = withEpisode(liveTitle || item.title || msg.title || "", here || pageUrl);
+      sendToApp({...item, pageUrl, title}).then(sendResponse);
     })();
     return true;
   }
