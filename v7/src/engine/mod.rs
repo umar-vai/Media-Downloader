@@ -1,6 +1,7 @@
 //! Downloads run here, one thread each (and a thread per connection): a plain file in parts
 //! (http.rs), an HLS stream in pieces (hls.rs), a video page through yt-dlp (ytdlp.rs).
 
+pub mod gate;
 pub mod hls;
 pub mod http;
 pub mod pair;

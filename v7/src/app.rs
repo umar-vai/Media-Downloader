@@ -54,6 +54,8 @@ pub struct App {
     pub add_url: Option<ui::addurl::AddUrl>,
     pub file_infos: Vec<ui::fileinfo::FileInfo>,
     pub progress: HashMap<u64, ui::progress::ProgressWin>,
+    /// Failed downloads that start again by themselves: when, and which try that is.
+    retry: HashMap<u64, (Instant, u32)>,
     pub completes: Vec<ui::complete::Complete>,
     pub options: Option<ui::options::Options>,
     pub batch: Option<ui::batch::Batch>,
@@ -125,6 +127,7 @@ impl App {
             add_url: None,
             file_infos: Vec::new(),
             progress: HashMap::new(),
+            retry: HashMap::new(),
             completes: Vec::new(),
             options: None,
             batch: None,
@@ -569,6 +572,7 @@ impl App {
                 }
                 item.status = Status::Complete;
                 item.finished = util::now();
+                self.retry.remove(&id);
                 item.parts.clear();
                 item.error.clear();
                 if let Ok(m) = std::fs::metadata(&path) {
@@ -590,13 +594,54 @@ impl App {
             }
             Err(e) => {
                 item.status = Status::Failed;
-                item.error = e;
+                let try_no = self.retry.get(&id).map_or(0, |r| r.1) + 1;
+                match retry_wait(&e, try_no) {
+                    // A reason that may pass (a busy site, the network): it starts again by
+                    // itself after a wait, keeping what it downloaded.
+                    Some(wait) => {
+                        crate::util::log(&format!("download {id} failed ({e}); trying again in {} s ({try_no} of {RETRY_FAILED})", wait.as_secs()));
+                        item.error = format!("{e} (trying again by itself in {} s, {try_no} of {RETRY_FAILED})", wait.as_secs());
+                        self.retry.insert(id, (Instant::now() + wait, try_no));
+                    }
+                    None => {
+                        item.error = e;
+                        self.retry.remove(&id);
+                    }
+                }
                 if let Some(p) = self.progress.get_mut(&id) {
                     p.failed = true;
                 }
             }
         }
         self.dirty = true;
+    }
+
+    /// Failed downloads whose wait is over go back in the queue (they start as there is room).
+    fn retry_due(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        let due: Vec<u64> = self.retry.iter().filter(|(_, r)| r.0 <= now).map(|(id, _)| *id).collect();
+        for id in due {
+            match self.list.get_mut(id) {
+                Some(i) if i.status == Status::Failed => {
+                    i.status = Status::Queued;
+                    i.error.clear();
+                    self.dirty = true;
+                }
+                // Removed, or started by hand meanwhile (then its tries go on counting).
+                Some(i) if i.status != Status::Complete => continue,
+                _ => {
+                    self.retry.remove(&id);
+                    continue;
+                }
+            }
+            // Kept (with its time passed) so the next failure counts as the next try.
+            if let Some(r) = self.retry.get_mut(&id) {
+                r.0 = now + Duration::from_secs(365 * 24 * 3600);
+            }
+        }
+        if let Some(next) = self.retry.values().map(|r| r.0).min() {
+            ctx.request_repaint_after(next.saturating_duration_since(now).min(Duration::from_secs(5)));
+        }
     }
 
     pub fn snoozed(&self) -> bool {
@@ -1033,6 +1078,7 @@ impl eframe::App for App {
         ui::theme::title_bar(ctx);
         self.take_events(ctx);
         self.follow();
+        self.retry_due(ctx);
         self.schedule(ctx);
 
         // The window's close button: to the tray, or quit.
@@ -1158,5 +1204,51 @@ pub fn recycle(path: &Path) {
         let _ = engine::tools::command(Path::new("powershell.exe"))
             .args(["-NoProfile", "-NonInteractive", "-Command", &script])
             .spawn();
+    }
+}
+
+/// How many times a download that failed for a reason that may pass starts again by itself.
+const RETRY_FAILED: u32 = 5;
+
+/// The wait before failed download `e` starts again by itself (try `try_no`, from 1), or None
+/// when it doesn't: its reason won't pass by waiting (a missing file, a refused sign-in, a full
+/// disk), or its tries are over. A busy site ("too many requests") gets longer waits.
+fn retry_wait(e: &str, try_no: u32) -> Option<Duration> {
+    if try_no > RETRY_FAILED {
+        return None;
+    }
+    let l = e.to_ascii_lowercase();
+    let busy = ["429", "503", "too many requests", "slow down", "kept refusing"].iter().any(|k| l.contains(k));
+    let passing = busy
+        || [
+            "timed out", "connection failed", "connection broke", "closed the connection", "broke off",
+            "server had a problem", "(http 5", "status code 5", "stalled", "connection reset", "os error 10054",
+            "os error 10060", "dns", "address could not be found", "could not be read", "piece could not be downloaded",
+        ]
+        .iter()
+        .any(|k| l.contains(k));
+    let never = ["404", "403", "401", "410", "disk", "can't write", "sign in", "expired"].iter().any(|k| l.contains(k));
+    if !passing || never && !busy {
+        return None;
+    }
+    let secs = if busy { (60 * try_no as u64).min(300) } else { (15u64 << (try_no - 1)).min(120) };
+    Some(Duration::from_secs(secs))
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_site_is_tried_again_and_a_missing_file_is_not() {
+        let busy = "A piece could not be downloaded: https://x/seg.png: status code 429";
+        assert_eq!(retry_wait(busy, 1), Some(Duration::from_secs(60)));
+        assert_eq!(retry_wait(busy, 3), Some(Duration::from_secs(180)));
+        assert_eq!(retry_wait(busy, RETRY_FAILED + 1), None);
+        assert_eq!(retry_wait("The connection timed out", 2), Some(Duration::from_secs(30)));
+        assert_eq!(retry_wait("The file is no longer on the server (404)", 1), None);
+        assert_eq!(retry_wait("A piece could not be downloaded: https://x/a.ts: status code 404", 1), None);
+        assert_eq!(retry_wait("Not enough room on the disk: x", 1), None);
+        assert_eq!(retry_wait("yt-dlp finished without a file", 1), None);
     }
 }

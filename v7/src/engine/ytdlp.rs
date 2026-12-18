@@ -391,7 +391,12 @@ fn download_from(req: &Request, url: &str, live: &Arc<Mutex<Live>>, stop: &Arc<A
     let mut c = command(&exe);
     c.args(base_args(item, url));
     c.args(["--newline", "--progress", "--no-quiet", "--no-simulate", "--no-mtime", "--continue"]);
-    c.args(["--concurrent-fragments", &req.connections.clamp(1, 16).to_string()]);
+    // As many pieces at once as the site is known to take (gate.rs remembers it); a site that
+    // says "too many requests" is waited for, longer each time, instead of giving up.
+    let fragments = super::gate::limit(url).map_or(req.connections, |l| (l as u32).min(req.connections)).clamp(1, 16);
+    c.args(["--concurrent-fragments", &fragments.to_string()]);
+    c.args(["--retries", "10", "--fragment-retries", "20"]);
+    c.args(["--retry-sleep", "http:exp=2:60", "--retry-sleep", "fragment:exp=2:60"]);
     c.args(["--progress-template", "download:MDP %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.fragment_index)s %(progress.fragment_count)s %(info.format_id)s"]);
     c.args(["--print", "after_move:MDFILE %(filepath)s"]);
     c.args(["-P", &item.folder.display().to_string()]);
@@ -544,7 +549,14 @@ fn download_from(req: &Request, url: &str, live: &Arc<Mutex<Live>>, stop: &Arc<A
     match (status.map(|s| s.success()), found) {
         (Some(true), Some(p)) if p.is_file() => Ok(p),
         (Some(true), _) => Err("yt-dlp finished without a file".into()),
-        _ => Err(clean_error(&errors.lock().map(|e| e.clone()).unwrap_or_default())),
+        _ => {
+            let errors = errors.lock().map(|e| e.clone()).unwrap_or_default();
+            // The site said "too many": next time fewer pieces go at once.
+            if errors.contains("429") || errors.contains("Too Many Requests") {
+                super::gate::refused_elsewhere(url, fragments as usize);
+            }
+            Err(clean_error(&errors))
+        }
     }
 }
 
