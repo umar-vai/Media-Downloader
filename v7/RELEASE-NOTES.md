@@ -1,3 +1,7 @@
+## Media Downloader 7.3.6
+
+- **Many episodes from one site no longer fail together.** Downloading a whole season at once (12 episodes, each over several connections) made anime sites answer "too many requests" (HTTP 429). Each download gave up after a few tries, so after the first few episodes the rest stopped with "Error: A piece could not be downloaded". Now, when a site says this, every download from it waits together for as long as the site asks, then goes on with fewer connections at once, adding them back as the site answers again. The downloads are slower for a while but finish. Downloads that already stopped this way: press **Try again** (the pieces already here are kept).
+
 ## Media Downloader 7.3.5
 
 - **Anime episodes are saved under their own number.** On anime sites the episode list changes the video without loading a new page, so the tab kept the first episode's title: downloading episode 1 after opening episode 12 was named "... Episode 12 ...". The name now takes the episode number from the page address (".../ep-1"). Reload the browser extension (or restart the browser) to get this.

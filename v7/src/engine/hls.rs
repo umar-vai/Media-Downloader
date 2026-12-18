@@ -16,6 +16,20 @@ use super::{Live, Part, Request, headers_for, stopped};
 /// The download is left to yt-dlp: an error starting with this.
 pub const USE_YTDLP: &str = "use-yt-dlp:";
 
+/// A piece the site refused for now ("too many requests", "busy"): an error starting with this.
+const BUSY: &str = "The site asked to slow down";
+/// How often such a piece is asked for again (each after the site's quiet) before giving up.
+const BUSY_TRIES: u32 = 30;
+
+/// The error shown for a piece that failed: a site that kept refusing says what to do.
+fn told(e: &str) -> String {
+    if e.starts_with(BUSY) {
+        format!("{e}. The site kept refusing: Try again in a few minutes, or download fewer at once (Options: Downloads at the same time).")
+    } else {
+        e.to_string()
+    }
+}
+
 fn fetch_text(agent: &ureq::Agent, url: &str, headers: &[(String, String)]) -> Result<(String, String), String> {
     // A connection that times out or drops during the handshake (a busy VPN or proxy) is
     // tried again; an answer from the server (403, 404) is not.
@@ -248,7 +262,13 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
         if let Some(init) = init {
             let f = work.join(name);
             if !f.is_file() {
-                get_piece(&agent, init, &headers, &f, stop, None)?;
+                let mut busy = 0;
+                loop {
+                    match get_piece(&agent, init, &headers, &f, stop, None) {
+                        Err(e) if e.starts_with(BUSY) && busy < BUSY_TRIES => busy += 1,
+                        other => break other.map_err(|e| told(&e))?,
+                    };
+                };
             }
         }
     }
@@ -288,7 +308,7 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
                     continue;
                 }
                 let (url, file) = &pieces[i];
-                let mut tries = 0;
+                let (mut tries, mut busy) = (0, 0);
                 loop {
                     match get_piece(&agent, url, &headers, file, &stop, Some(&live)) {
                         Ok(bytes) => {
@@ -304,14 +324,17 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
                             }
                             break;
                         }
+                        // The site asks to slow down: the gate makes every connection to it
+                        // wait, so this is tried again (many times) without a wait of its own.
+                        Err(e) if e.starts_with(BUSY) && busy < BUSY_TRIES => busy += 1,
                         Err(e) => {
                             tries += 1;
                             if stopped(&stop) {
                                 return;
                             }
-                            if tries > 5 {
+                            if tries > 5 || e.starts_with(BUSY) {
                                 if let Ok(mut f) = failure.lock() {
-                                    *f = Some(e);
+                                    *f = Some(told(&e));
                                 }
                                 return;
                             }
@@ -436,11 +459,23 @@ fn fetch_piece(
     stop: &AtomicBool,
     count: &dyn Fn(i64),
 ) -> Result<u64, String> {
+    // Every download from this site shares its pace (see gate.rs).
+    let Some(turn) = super::gate::wait_turn(url, stop) else {
+        return Err(super::STOPPED.into());
+    };
     let mut r = agent.get(url);
     for (k, v) in headers {
         r = r.set(k, v);
     }
-    let resp = r.call().map_err(|e| format!("A piece could not be downloaded: {e}"))?;
+    let resp = match r.call() {
+        Ok(resp) => resp,
+        Err(ureq::Error::Status(code @ (429 | 503), resp)) => {
+            turn.refused(super::gate::retry_after(resp.header("Retry-After")));
+            return Err(format!("{BUSY} (HTTP {code}): {url}"));
+        }
+        Err(e) => return Err(format!("A piece could not be downloaded: {e}")),
+    };
+    turn.ok();
     let mut data = Vec::new();
     let mut reader = resp.into_reader().take(1 << 30);
     let mut buf = [0u8; 64 * 1024];
@@ -483,6 +518,38 @@ mod tests {
         let m = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=5,RESOLUTION=1920x1080\nhi.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=3,RESOLUTION=1280x720\nmid.m3u8\n";
         assert_eq!(pick_variant(m, "https://a.com/x/master.m3u8", "720p").unwrap().unwrap().video, "https://a.com/x/mid.m3u8");
         assert_eq!(pick_variant(m, "https://a.com/x/master.m3u8", "Best available").unwrap().unwrap().video, "https://a.com/x/hi.m3u8");
+    }
+
+    #[test]
+    fn a_site_that_says_too_many_is_waited_for() {
+        use std::io::Write as _;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for n in 0..2 {
+                let (mut c, _) = listener.accept().unwrap();
+                let mut req = [0u8; 2048];
+                let _ = std::io::Read::read(&mut c, &mut req);
+                if n == 0 {
+                    let _ = write!(c, "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                } else {
+                    let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc");
+                }
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("mdm-busy-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("p.part");
+        let agent = crate::engine::http::agent_for("http://127.0.0.1/");
+        let url = format!("http://127.0.0.1:{port}/p.ts");
+        let stop = AtomicBool::new(false);
+        let first = get_piece(&agent, &url, &[], &file, &stop, None);
+        assert!(first.as_ref().is_err_and(|e| e.starts_with(BUSY)), "{first:?}");
+        let started = std::time::Instant::now();
+        let again = get_piece(&agent, &url, &[], &file, &stop, None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(again, Ok(3));
+        assert!(started.elapsed() >= Duration::from_secs(4), "the site's quiet was kept");
     }
 
     #[test]
