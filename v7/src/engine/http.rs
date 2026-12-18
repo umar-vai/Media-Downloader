@@ -78,6 +78,17 @@ fn http_error(code: u16, retry_after: Option<&str>) -> String {
     }
 }
 
+/// The site said "too many requests" (429) or "busy" (503): see `http_error`.
+fn busy(e: &str) -> bool {
+    e.contains("(HTTP 429") || e.contains("(HTTP 503")
+}
+
+/// The site's own wait in a busy answer ("retry after 30s"), in seconds.
+fn busy_wait(e: &str) -> Option<u64> {
+    let rest = &e[e.find("retry after ")? + "retry after ".len()..];
+    rest.split('s').next()?.parse().ok()
+}
+
 fn net_error(e: &ureq::Error) -> String {
     let s = e.to_string();
     if s.contains("dns") || s.contains("resolve") {
@@ -186,12 +197,24 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
     // Ask for the first missing byte: the answer says the size and whether it can resume.
     let first_missing = saved.iter().find(|p| p.left() > 0).map(|p| p.start + p.done).unwrap_or(0);
     let mut tries = 0;
+    let mut patience = super::gate::Patience::default();
     let resp = loop {
-        if stopped(stop) {
+        // Every download from this site shares its pace (see gate.rs).
+        let Some(turn) = super::gate::wait_turn(&item.url, stop) else {
             return Err(super::STOPPED.into());
-        }
+        };
         match get(&agent, &item.url, &headers, Some((first_missing, None))) {
-            Ok(r) => break r,
+            Ok(r) => {
+                turn.ok();
+                break r;
+            }
+            Err(e) if busy(&e) => {
+                turn.refused(busy_wait(&e));
+                if !patience.keep_trying(&item.url) {
+                    return Err(e);
+                }
+                set(&|l| l.stage = format!("{e}. Waiting for the site..."));
+            }
             Err(e) if tries < 4 && !e.contains("(HTTP 4") => {
                 tries += 1;
                 set(&|l| l.stage = format!("{e}. Trying again ({tries})..."));
@@ -404,10 +427,12 @@ fn connection(
     first: &Mutex<Option<(u64, ureq::Response)>>,
 ) -> Result<(), String> {
     let mut errors = 0u32;
+    let mut patience = super::gate::Patience::default();
     loop {
-        if stopped(stop) {
+        // A turn at the site first (see gate.rs): every download from it shares its pace.
+        let Some(turn) = super::gate::wait_turn(url, stop) else {
             return Err(super::STOPPED.into());
-        }
+        };
         // Parts move in the list as they are split: a part is known by where it starts.
         let Some(start) = claim(live) else { return Ok(()) };
         set_info(live, start, "Receiving data...");
@@ -415,7 +440,17 @@ fn connection(
         match result {
             Ok(()) => {
                 errors = 0;
+                turn.ok();
                 release(live, start, "");
+            }
+            // The site wants fewer requests: the gate makes every connection to it wait.
+            // Not given up while other connections of ours to it are open.
+            Err(e) if busy(&e) => {
+                turn.refused(busy_wait(&e));
+                release(live, start, &e);
+                if !patience.keep_trying(url) {
+                    return Err(e);
+                }
             }
             Err(e) => {
                 release(live, start, &e);
@@ -423,11 +458,11 @@ fn connection(
                     return Err(super::STOPPED.into());
                 }
                 errors += 1;
-                if errors > 6 || e.contains("(HTTP 4") && !e.contains("429") {
+                if errors > 6 || e.contains("(HTTP 4") {
                     return Err(e);
                 }
-                let wait = if e.contains("429") || e.contains("retry after") { 10 } else { 1 << errors.min(4) };
-                std::thread::sleep(Duration::from_secs(wait));
+                drop(turn);
+                std::thread::sleep(Duration::from_secs(1 << errors.min(4)));
             }
         }
     }

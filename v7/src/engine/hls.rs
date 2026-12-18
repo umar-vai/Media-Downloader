@@ -18,13 +18,11 @@ pub const USE_YTDLP: &str = "use-yt-dlp:";
 
 /// A piece the site refused for now ("too many requests", "busy"): an error starting with this.
 const BUSY: &str = "The site asked to slow down";
-/// How often such a piece is asked for again (each after the site's quiet) before giving up.
-const BUSY_TRIES: u32 = 30;
 
 /// The error shown for a piece that failed: a site that kept refusing says what to do.
 fn told(e: &str) -> String {
     if e.starts_with(BUSY) {
-        format!("{e}. The site kept refusing: Try again in a few minutes, or download fewer at once (Options: Downloads at the same time).")
+        format!("{e}. The site kept refusing for {} minutes: it is tried again by itself in a while.", super::gate::GIVE_UP.as_secs() / 60)
     } else {
         e.to_string()
     }
@@ -262,10 +260,10 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
         if let Some(init) = init {
             let f = work.join(name);
             if !f.is_file() {
-                let mut busy = 0;
+                let mut patience = super::gate::Patience::default();
                 loop {
                     match get_piece(&agent, init, &headers, &f, stop, None) {
-                        Err(e) if e.starts_with(BUSY) && busy < BUSY_TRIES => busy += 1,
+                        Err(e) if e.starts_with(BUSY) && patience.keep_trying(init) => {}
                         other => break other.map_err(|e| told(&e))?,
                     };
                 };
@@ -308,7 +306,8 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
                     continue;
                 }
                 let (url, file) = &pieces[i];
-                let (mut tries, mut busy) = (0, 0);
+                let mut tries = 0;
+                let mut patience = super::gate::Patience::default();
                 loop {
                     match get_piece(&agent, url, &headers, file, &stop, Some(&live)) {
                         Ok(bytes) => {
@@ -325,8 +324,9 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
                             break;
                         }
                         // The site asks to slow down: the gate makes every connection to it
-                        // wait, so this is tried again (many times) without a wait of its own.
-                        Err(e) if e.starts_with(BUSY) && busy < BUSY_TRIES => busy += 1,
+                        // wait, so this is asked again without a wait of its own; never given
+                        // up while other connections of ours to the site are open.
+                        Err(e) if e.starts_with(BUSY) && patience.keep_trying(url) => {}
                         Err(e) => {
                             tries += 1;
                             if stopped(&stop) {
