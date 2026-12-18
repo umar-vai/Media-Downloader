@@ -1,3 +1,8 @@
+## Media Downloader 7.3.5
+
+- **Anime episodes are saved under their own number.** On anime sites the episode list changes the video without loading a new page, so the tab kept the first episode's title: downloading episode 1 after opening episode 12 was named "... Episode 12 ...". The name now takes the episode number from the page address (".../ep-1"). Reload the browser extension (or restart the browser) to get this.
+- **No second copy of a file you already have.** When a file with the same name is already in the folder it would be saved to, the app doesn't download it again. It shows **Already downloaded** instead, like the Download complete window: **Open**, **Open folder**, **Download again** and **Close**. This is checked again after you change the name or folder in Download file info.
+
 ## Media Downloader 7.3.4
 
 - **Big files no longer stall at a few bytes a second.** Downloading a large file (several GB) to a slow drive, such as a USB hard disk, sat at "Receiving data..." with a transfer rate of a few bytes a second and a time left of thousands of hours. Windows was filling the whole file with zeros before the app could write the later parts. The app now asks Windows to skip that, so every connection starts writing at once. Downloads that are stuck this way get the fix too: press **Resume**.

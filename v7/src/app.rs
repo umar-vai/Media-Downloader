@@ -299,6 +299,15 @@ impl App {
     /// A new download: asked again when it was downloaded before, then its window (or straight
     /// into the list).
     pub fn offer(&mut self, nd: NewDownload) {
+        // Its file is in its folder already (an anime episode saved before, whose link has
+        // changed since): "Already downloaded" instead of a second copy. A name only guessed
+        // from the address is checked once its window has the real one.
+        if !nd.again && nd.batch.is_empty() && !nd.name_guessed {
+            if let Some(path) = self.saved_already(&nd, &self.folder_for(&nd)) {
+                self.completes.push(ui::complete::Complete::already(path, nd));
+                return;
+            }
+        }
         if !nd.again && self.settings.ask_redownload {
             if let Some(id) = self.list.find_done(&nd.url, &nd.page_url, &nd.mode) {
                 self.asks.push(ui::ask::Ask::redownload(nd, id));
@@ -316,6 +325,11 @@ impl App {
             let folder = self.folder_for(&nd);
             self.add(nd, folder, false);
         }
+    }
+
+    /// The file of this download, finished and in `folder` already.
+    fn saved_already(&self, nd: &NewDownload, folder: &std::path::Path) -> Option<PathBuf> {
+        util::saved_already(folder, &nd.name, nd.kind == Kind::File, nd.kind != Kind::File && nd.mode == "Audio")
     }
 
     /// Where a download goes: a remembered folder for its type or site, a site rule, the folder
@@ -760,7 +774,17 @@ impl App {
             match self.completes[i].show(ctx, i) {
                 crate::dialogs::Outcome::Open => i += 1,
                 out => {
-                    let c = self.completes.remove(i);
+                    let mut c = self.completes.remove(i);
+                    if let Some(nd) = c.already.take() {
+                        // "Already downloaded": nothing of the list's; Download again offers it anew.
+                        if c.again {
+                            let mut nd = *nd;
+                            nd.again = true;
+                            self.offer(nd);
+                        }
+                        let _ = out;
+                        continue;
+                    }
                     if c.dont_show {
                         self.settings.show_complete = false;
                     }
@@ -914,6 +938,13 @@ impl App {
         }
         if !host.is_empty() {
             s.quiet_done_sites = settings::set_site(&s.quiet_done_sites, &host, !choice.show_complete);
+        }
+        if !nd.again {
+            if let Some(path) = self.saved_already(&nd, &folder) {
+                self.completes.push(ui::complete::Complete::already(path, nd));
+                self.dirty = true;
+                return;
+            }
         }
         if let Some(id) = self.add(nd, folder, choice.later) {
             if let Some(it) = self.list.get_mut(id) {

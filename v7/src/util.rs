@@ -179,6 +179,38 @@ pub fn available_name(dir: &Path, name: &str, taken: &dyn Fn(&Path) -> bool) -> 
     }
 }
 
+/// A finished file of this download already in `dir`: for a file, the same name; for a video
+/// or its sound, the same name with any video (or audio) extension, as the extension the
+/// engine picks (.mp4, .mkv, .webm...) is not known before. Empty and part files don't count.
+pub fn saved_already(dir: &Path, name: &str, file: bool, audio: bool) -> Option<PathBuf> {
+    let name = clean_filename(name, "");
+    if name.is_empty() {
+        return None;
+    }
+    let found = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0);
+    if file {
+        let p = dir.join(&name);
+        return found(&p).then_some(p);
+    }
+    const V: &[&str] = &["mp4", "mkv", "webm", "avi", "mov", "m4v", "flv", "wmv", "ts", "3gp", "mpg", "mpeg", "ogv"];
+    const A: &[&str] = &["mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma"];
+    let exts = if audio { A } else { V };
+    // "Episode 1.mp4" typed with its extension: the name without it.
+    let lower = name.to_lowercase();
+    let stem = match lower.rsplit_once('.') {
+        Some((s, e)) if exts.contains(&e) || V.contains(&e) || A.contains(&e) => s.to_string(),
+        _ => lower,
+    };
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let n = e.file_name().to_string_lossy().to_lowercase();
+        let Some((s, ext)) = n.rsplit_once('.') else { continue };
+        if s == stem && exts.contains(&ext) && found(&e.path()) {
+            return Some(e.path());
+        }
+    }
+    None
+}
+
 /// IDM's file type categories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Category {
@@ -327,6 +359,15 @@ mod file_tests {
         assert_eq!(super::existing_file(&dir.join("My Video")), Some(dir.join("My Video.mp4")));
         assert_eq!(super::existing_file(&dir.join("My Video.mp4")), Some(dir.join("My Video.mp4")));
         assert_eq!(super::existing_file(&dir.join("Other")), None);
+        // Already downloaded: the same name with the extension the engine chose, any case.
+        assert_eq!(super::saved_already(&dir, "my video", false, false), Some(dir.join("My Video.mp4")));
+        assert_eq!(super::saved_already(&dir, "My Video.mp4", false, false), Some(dir.join("My Video.mp4")));
+        assert_eq!(super::saved_already(&dir, "My Video", false, true), None);
+        assert_eq!(super::saved_already(&dir, "My Video (2)", false, false), None);
+        assert_eq!(super::saved_already(&dir, "My Video.mp4", true, false), Some(dir.join("My Video.mp4")));
+        assert_eq!(super::saved_already(&dir, "My Video", true, false), None);
+        std::fs::write(dir.join("Empty.mp4"), b"").unwrap();
+        assert_eq!(super::saved_already(&dir, "Empty", false, false), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
