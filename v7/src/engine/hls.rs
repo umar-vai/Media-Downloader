@@ -9,7 +9,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::{Live, Part, Request, headers_for, stopped};
 
@@ -18,6 +18,93 @@ pub const USE_YTDLP: &str = "use-yt-dlp:";
 
 /// A piece the site refused for now ("too many requests", "busy"): an error starting with this.
 const BUSY: &str = "The site asked to slow down";
+
+/// The start of the error when the network kept failing: the download is started again later
+/// from the pieces here, not from the page.
+pub const NET_FAILED: &str = "The connection kept failing";
+
+/// How long the pieces may stop coming (the network down, the server not answering) before
+/// the download stops; the app then starts it again by itself, keeping the pieces here.
+const NET_PATIENCE: Duration = Duration::from_secs(10 * 60);
+
+/// A piece that brings less than `STALL_BYTES` in `STALL_WINDOW` is dropped and asked again
+/// (a connection that stays open without sending, which would hang the download).
+const STALL_WINDOW: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
+const STALL_BYTES: usize = 8 * 1024;
+
+/// A piece whose link the server refuses (403, 404, 410: it expired) is asked this many times,
+/// with fresh links from the playlist, before the download stops.
+const REFUSED_TRIES: u32 = 4;
+
+/// The server refused the link itself (forbidden, gone): fresh links may help, waiting won't.
+fn link_refused(e: &str) -> bool {
+    ["status code 401", "status code 403", "status code 404", "status code 410"].iter().any(|c| e.contains(c))
+}
+
+/// Whether a failed stream is better downloaded from its page afresh (its links are refused),
+/// rather than started again later from the pieces here (the network or a busy site).
+pub fn needs_page(e: &str) -> bool {
+    !(e.starts_with(NET_FAILED) || e.starts_with(BUSY))
+}
+
+/// An error, short enough for the status line (no long link).
+fn short(e: &str) -> String {
+    let e = e.strip_prefix("A piece could not be downloaded: ").unwrap_or(e);
+    let e = match e.find("http") {
+        Some(at) => match e[at..].find(": ") {
+            Some(end) => format!("{}{}", &e[..at], &e[at + end + 2..]),
+            None => e[..at].trim_end_matches([' ', ':']).to_string(),
+        },
+        None => e.to_string(),
+    };
+    e.chars().take(80).collect()
+}
+
+/// Sleep `d`, or less when the download is stopped.
+fn nap(d: Duration, stop: &AtomicBool) {
+    let end = Instant::now() + d;
+    while Instant::now() < end && !stopped(stop) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// The playlists, read again for fresh links when the site's links expire mid-download.
+struct Fresh {
+    agent: ureq::Agent,
+    headers: Vec<(String, String)>,
+    video: String,
+    audio: Option<String>,
+    video_count: usize,
+    /// When it was last read (one connection reads it; the others use what it got).
+    last: Mutex<Option<Instant>>,
+}
+
+impl Fresh {
+    fn renew(&self, urls: &Mutex<Vec<String>>) {
+        let Ok(mut last) = self.last.lock() else { return };
+        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(20)) {
+            return;
+        }
+        *last = Some(Instant::now());
+        let read = |url: &str| fetch_text(&self.agent, url, &self.headers).and_then(|(t, b)| read_media(&t, &b)).map(|m| m.pieces);
+        let Ok(mut new) = read(&self.video) else { return };
+        if new.len() != self.video_count {
+            return;
+        }
+        if let Some(a) = &self.audio {
+            match read(a) {
+                Ok(more) => new.extend(more),
+                Err(_) => return,
+            }
+        }
+        if let Ok(mut u) = urls.lock() {
+            if u.len() == new.len() {
+                crate::util::log("stream links renewed from the playlist");
+                *u = new;
+            }
+        }
+    }
+}
 
 /// The error shown for a piece that failed: a site that kept refusing says what to do.
 fn told(e: &str) -> String {
@@ -261,9 +348,19 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
             let f = work.join(name);
             if !f.is_file() {
                 let mut patience = super::gate::Patience::default();
+                let mut tries = 0u32;
                 loop {
                     match get_piece(&agent, init, &headers, &f, stop, None) {
                         Err(e) if e.starts_with(BUSY) && patience.keep_trying(init) => {}
+                        // The network: asked again a few times before the download stops.
+                        Err(e) if !e.starts_with(BUSY) && !link_refused(&e) && !stopped(stop) && tries < 6 => {
+                            tries += 1;
+                            set(&|l| l.stage = format!("Connection problem, trying again ({})", short(&e)));
+                            nap(Duration::from_secs(2 << tries.min(4)), stop);
+                        }
+                        Err(e) if !e.starts_with(BUSY) && !link_refused(&e) && !stopped(stop) => {
+                            return Err(format!("{NET_FAILED} ({e})"));
+                        }
                         other => break other.map_err(|e| told(&e))?,
                     };
                 };
@@ -277,12 +374,28 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
     // arriving now, so the transfer rate stays steady instead of jumping a piece at a time.
     let piece_bytes = Arc::new(AtomicU64::new(done_bytes));
     let failure: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    // Each piece's link, renewed when the site's links expire mid-download (see `Fresh`).
+    let urls = Arc::new(Mutex::new(all.iter().map(|(u, _)| u.clone()).collect::<Vec<_>>()));
+    let first_url = all.first().map(|(u, _)| u.clone()).unwrap_or_default();
     let pieces = Arc::new(all);
     let have = Arc::new(have);
+    let fresh = Arc::new(Fresh {
+        agent: agent.clone(),
+        headers: headers.clone(),
+        video: variant.as_ref().map_or_else(|| item.url.clone(), |v| v.video.clone()),
+        audio: variant.as_ref().and_then(|v| v.audio.clone()),
+        video_count,
+        last: Mutex::new(None),
+    });
+    // When a byte last came (any connection), and what a waiting connection is waiting for.
+    let moved = Arc::new(Mutex::new(Instant::now()));
+    let note: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    // Pieces go over connections that give up sooner on a quiet server (it is asked again).
+    let piece_agent = super::http::agent_for_pieces(&item.url);
     let mut threads = Vec::new();
     for _ in 0..req.connections.clamp(1, 16) {
         let (agent, headers, pieces, have, next, finished, piece_bytes, failure, live, stop) = (
-            agent.clone(),
+            piece_agent.clone(),
             headers.clone(),
             pieces.clone(),
             have.clone(),
@@ -293,7 +406,18 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
             live.clone(),
             stop.clone(),
         );
+        let (urls, fresh, moved, note) = (urls.clone(), fresh.clone(), moved.clone(), note.clone());
         threads.push(std::thread::spawn(move || {
+            let fail = |e: String| {
+                if let Ok(mut f) = failure.lock() {
+                    f.get_or_insert(e);
+                }
+            };
+            let tell = |s: String| {
+                if let Ok(mut n) = note.lock() {
+                    *n = Some(s);
+                }
+            };
             loop {
                 if stopped(&stop) || failure.lock().map(|f| f.is_some()).unwrap_or(true) {
                     return;
@@ -305,45 +429,96 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
                 if have[i] {
                     continue;
                 }
-                let (url, file) = &pieces[i];
-                let mut tries = 0;
+                let file = &pieces[i].1;
+                let (mut net_tries, mut refused) = (0u32, 0u32);
                 let mut patience = super::gate::Patience::default();
                 loop {
-                    match get_piece(&agent, url, &headers, file, &stop, Some(&live)) {
+                    let url = urls.lock().map(|u| u[i].clone()).unwrap_or_else(|_| pieces[i].0.clone());
+                    match get_piece(&agent, &url, &headers, file, &stop, Some(&live)) {
                         Ok(bytes) => {
                             let k = finished.fetch_add(1, Ordering::SeqCst) + 1;
                             let all = piece_bytes.fetch_add(bytes, Ordering::SeqCst) + bytes;
                             if let Ok(mut l) = live.lock() {
                                 // The whole size, guessed from the average piece so far.
                                 l.total = Some((all as f64 / k as f64 * pieces.len() as f64) as u64);
-                                l.stage = format!("Receiving data... ({k} of {} pieces)", pieces.len());
                                 if let Some(p) = l.parts.first_mut() {
                                     p.done = k as u64;
                                 }
+                            }
+                            if let Ok(mut n) = note.lock() {
+                                *n = None;
                             }
                             break;
                         }
                         // The site asks to slow down: the gate makes every connection to it
                         // wait, so this is asked again without a wait of its own; never given
                         // up while other connections of ours to the site are open.
-                        Err(e) if e.starts_with(BUSY) && patience.keep_trying(url) => {}
+                        Err(e) if e.starts_with(BUSY) && patience.keep_trying(&url) => {}
                         Err(e) => {
-                            tries += 1;
                             if stopped(&stop) {
                                 return;
                             }
-                            if tries > 5 || e.starts_with(BUSY) {
-                                if let Ok(mut f) = failure.lock() {
-                                    *f = Some(told(&e));
-                                }
-                                return;
+                            if e.starts_with(BUSY) {
+                                return fail(told(&e));
                             }
-                            std::thread::sleep(Duration::from_secs(1 << tries.min(4)));
+                            // The server refuses the link (it expired): the playlist is read
+                            // again for fresh links, a few times, before the download stops
+                            // (then the page it came from is read afresh).
+                            if link_refused(&e) {
+                                refused += 1;
+                                if refused > REFUSED_TRIES {
+                                    return fail(e);
+                                }
+                                tell("The site refused a piece: getting fresh links...".into());
+                                fresh.renew(&urls);
+                                nap(Duration::from_secs(1 << refused), &stop);
+                                continue;
+                            }
+                            // Anything else is the network (dropped, hung, timed out): asked
+                            // again and again, for as long as some data came lately. Only when
+                            // nothing came for `NET_PATIENCE` does the download stop, keeping
+                            // its pieces, and the app starts it again by itself.
+                            let quiet_for = moved.lock().map(|m| m.elapsed()).unwrap_or_default();
+                            if quiet_for > NET_PATIENCE {
+                                return fail(format!("{NET_FAILED} for {} minutes ({e})", NET_PATIENCE.as_secs() / 60));
+                            }
+                            net_tries += 1;
+                            let wait = Duration::from_secs((1u64 << net_tries.min(5)).min(30));
+                            tell(format!("Connection problem, trying again in {} s ({})", wait.as_secs(), short(&e)));
+                            nap(wait, &stop);
                         }
                     }
                 }
             }
         }));
+    }
+    // While the connections work: the time of the last byte, and a status that says why
+    // nothing is coming when nothing is.
+    let n = pieces.len();
+    let mut last_bytes = live.lock().map(|l| l.downloaded).unwrap_or(0);
+    while !threads.iter().all(|t| t.is_finished()) {
+        std::thread::sleep(Duration::from_millis(400));
+        let bytes = live.lock().map(|l| l.downloaded).unwrap_or(0);
+        if bytes != last_bytes {
+            last_bytes = bytes;
+            if let Ok(mut m) = moved.lock() {
+                *m = Instant::now();
+            }
+        }
+        let quiet_for = moved.lock().map(|m| m.elapsed()).unwrap_or_default();
+        let k = finished.load(Ordering::SeqCst);
+        let why = note.lock().ok().and_then(|n| n.clone());
+        let stage = match super::gate::quiet_left(&first_url) {
+            Some(left) => format!("The site asked to slow down: waiting {} s... ({k} of {n} pieces)", left.as_secs() + 1),
+            None if quiet_for > Duration::from_secs(3) && why.is_some() => format!("{} ({k} of {n} pieces)", why.unwrap_or_default()),
+            None if quiet_for > Duration::from_secs(15) => {
+                format!("No data for {} s: waiting for the server... ({k} of {n} pieces)", quiet_for.as_secs())
+            }
+            None => format!("Receiving data... ({k} of {n} pieces)"),
+        };
+        if let Ok(mut l) = live.lock() {
+            l.stage = stage;
+        }
     }
     for t in threads {
         let _ = t.join();
@@ -479,6 +654,9 @@ fn fetch_piece(
     let mut data = Vec::new();
     let mut reader = resp.into_reader().take(1 << 30);
     let mut buf = [0u8; 64 * 1024];
+    // A connection that stays open but (almost) stops sending is dropped: the piece is asked
+    // again on a fresh one, instead of the download hanging on it.
+    let (mut window, mut in_window) = (Instant::now(), 0usize);
     loop {
         if stopped(stop) {
             return Err(super::STOPPED.into());
@@ -489,6 +667,13 @@ fn fetch_piece(
         }
         data.extend_from_slice(&buf[..n]);
         count(n as i64);
+        in_window += n;
+        if window.elapsed() >= STALL_WINDOW {
+            if in_window < STALL_BYTES {
+                return Err("A piece stalled: the server stopped sending".into());
+            }
+            (window, in_window) = (Instant::now(), 0);
+        }
     }
     let real = strip_disguise(&data);
     let tmp = file.with_extension("tmp");
@@ -583,6 +768,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(mid > 0 && mid < got, "counted mid-piece: {mid} of {got}");
         assert_eq!(live.lock().unwrap().downloaded, got);
+    }
+
+    #[test]
+    fn a_server_that_stops_sending_is_dropped_not_waited_for() {
+        use std::io::Write as _;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            let mut req = [0u8; 2048];
+            let _ = std::io::Read::read(&mut c, &mut req);
+            let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\nConnection: close\r\n\r\n");
+            // A trickle: a byte now and then, the connection kept open.
+            for _ in 0..60 {
+                let _ = c.write_all(b"x");
+                let _ = c.flush();
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("mdm-stall-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("p.part");
+        let started = Instant::now();
+        let r = get_piece(&crate::engine::http::agent_for_pieces("http://127.0.0.1/"), &format!("http://127.0.0.1:{port}/p.ts"), &[], &file, &AtomicBool::new(false), None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(r.as_ref().is_err_and(|e| e.contains("stalled")), "{r:?}");
+        assert!(started.elapsed() < Duration::from_secs(10), "given up in time");
+    }
+
+    #[test]
+    fn a_dropped_network_is_started_again_from_the_pieces_not_the_page() {
+        let e = format!("{NET_FAILED} for 10 minutes (A piece broke off: connection reset)");
+        assert!(!needs_page(&e));
+        assert!(!needs_page(&told(&format!("{BUSY} (HTTP 429): https://x/a.ts"))));
+        assert!(needs_page("A piece could not be downloaded: https://x/a.ts: status code 403"));
+        assert!(needs_page("The playlist could not be read: https://x/a.m3u8: status code 410"));
+        assert!(link_refused("A piece could not be downloaded: https://x/a.ts: status code 403"));
+        assert!(!link_refused("A piece broke off: timed out"));
+    }
+
+    #[test]
+    fn the_status_shows_an_error_without_its_long_link() {
+        assert_eq!(short("A piece could not be downloaded: https://cdn.x/a/b/c.ts?t=1: Connection Failed: timed out"), "Connection Failed: timed out");
+        assert_eq!(short("A piece stalled: the server stopped sending"), "A piece stalled: the server stopped sending");
     }
 
     #[test]

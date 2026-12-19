@@ -18,20 +18,29 @@ const CHUNK: usize = 64 * 1024;
 
 /// A connection for links in general, through Windows' proxy when one is set (see proxy.rs).
 pub fn agent() -> ureq::Agent {
-    build_agent(super::proxy::any())
+    build_agent(super::proxy::any(), READ_WAIT)
 }
 
 /// A connection for `url`: through Windows' proxy, as the browser goes, unless the proxy's
 /// list of exceptions sends that site direct.
 pub fn agent_for(url: &str) -> ureq::Agent {
-    build_agent(super::proxy::for_url(url))
+    build_agent(super::proxy::for_url(url), READ_WAIT)
 }
 
-fn build_agent(proxy: Option<String>) -> ureq::Agent {
+/// How long a connection may go without a byte before it counts as dropped.
+const READ_WAIT: Duration = Duration::from_secs(40);
+
+/// A connection for the small pieces of a stream (`url`'s site): one that goes quiet is given
+/// up sooner, so the piece is asked again on a fresh connection instead of hanging.
+pub fn agent_for_pieces(url: &str) -> ureq::Agent {
+    build_agent(super::proxy::for_url(url), Duration::from_secs(20))
+}
+
+fn build_agent(proxy: Option<String>, read_wait: Duration) -> ureq::Agent {
     let tls = native_tls::TlsConnector::new().map(Arc::new);
     let mut b = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(20))
-        .timeout_read(Duration::from_secs(40))
+        .timeout_read(read_wait)
         .redirects(10);
     if let Ok(tls) = tls {
         b = b.tls_connector(tls);
