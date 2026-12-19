@@ -21,10 +21,25 @@ pub struct Batch {
 const W: f32 = 560.0;
 const H: f32 = 400.0;
 
+/// A word without the punctuation around it. A closing bracket that was opened inside the link
+/// is the link's own: ".../Foo_(bar)".
+fn bare_link(word: &str) -> &str {
+    let mut w = word.trim_start_matches([',', ';', '(', ')']);
+    loop {
+        let shorter = w.trim_end_matches([',', ';', '(']);
+        let extra = shorter.ends_with(')') && shorter.matches(')').count() > shorter.matches('(').count();
+        let shorter = if extra { &shorter[..shorter.len() - 1] } else { shorter };
+        if shorter.len() == w.len() {
+            return w;
+        }
+        w = shorter;
+    }
+}
+
 pub fn links_in(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for word in text.split(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == '<' || c == '>') {
-        let w = word.trim_matches(|c: char| c == ',' || c == ';' || c == ')' || c == '(');
+        let w = bare_link(word);
         if (w.starts_with("http://") || w.starts_with("https://")) && !out.iter().any(|x| x == w) {
             out.push(w.to_string());
         }
@@ -91,9 +106,28 @@ impl Batch {
 
 #[cfg(test)]
 mod tests {
+    use super::links_in;
+
+    #[test]
+    fn a_bracket_that_belongs_to_the_link_stays() {
+        let one = |text: &str, link: &str| assert_eq!(links_in(text), [link], "{text}");
+        let wiki = "https://h.com/wiki/Foo_(bar)";
+        one(wiki, wiki);
+        one("https://h.com/Foo_(bar), next", wiki.replace("wiki/", "").as_str());
+        // Around the link: not a part of it.
+        one("(see https://h.com/wiki/Foo_(bar))", wiki);
+        one("(https://h.com/wiki/Foo_(bar)),", wiki);
+        one("(https://h.com/a.zip)", "https://h.com/a.zip");
+        one("(https://h.com/a.zip);", "https://h.com/a.zip");
+        one("https://h.com/a_(1)_(2)", "https://h.com/a_(1)_(2)");
+        one("https://h.com/a_(1).zip", "https://h.com/a_(1).zip");
+        one("https://h.com/বই_(১)", "https://h.com/বই_(১)");
+        assert!(links_in("() ) ( ,;").is_empty());
+    }
+
     #[test]
     fn links_are_found_in_text() {
-        let l = super::links_in("see https://a.com/x.zip, and (https://b.com/y) https://a.com/x.zip\nftp://no");
+        let l = links_in("see https://a.com/x.zip, and (https://b.com/y) https://a.com/x.zip\nftp://no");
         assert_eq!(l, vec!["https://a.com/x.zip", "https://b.com/y"]);
     }
 }
