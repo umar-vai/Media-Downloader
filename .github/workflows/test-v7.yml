@@ -1,0 +1,44 @@
+# Media Downloader 7 (v7/): runs its tests on every pull request that touches it, and on main, so
+# a broken change is seen before it is merged and not first at a release (release-v7.yml).
+name: Test version 7
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'v7/**'
+      - '.github/workflows/test-v7.yml'
+  pull_request:
+    paths:
+      - 'v7/**'
+      - '.github/workflows/test-v7.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: test-v7-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            v7/target
+          key: v7-test-${{ runner.os }}-${{ hashFiles('v7/Cargo.lock') }}
+          restore-keys: v7-test-${{ runner.os }}-
+
+      - name: Tests
+        working-directory: v7
+        run: cargo test --locked
