@@ -138,7 +138,9 @@ pub fn start(req: Request, wake: impl Fn() + Send + Sync + 'static) -> Job {
                 }
                 // The captured stream could not be read (expired, or the CDN refused it): the
                 // page it came from, read afresh by yt-dlp.
-                Err(e) if e != STOPPED && !page_of(&req.item).is_empty() && !stop.load(Ordering::SeqCst) => {
+                // A network that kept failing or a busy site is not: the download stops and
+                // starts again later by itself from the pieces already here.
+                Err(e) if e != STOPPED && hls::needs_page(&e) && !page_of(&req.item).is_empty() && !stop.load(Ordering::SeqCst) => {
                     crate::util::log(&format!("download {} failed: {e}; trying the page", req.item.url));
                     let mut page = req.clone();
                     page.item.url = page_of(&req.item);

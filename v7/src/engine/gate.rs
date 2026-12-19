@@ -218,6 +218,14 @@ pub fn refused_elsewhere(url: &str, going: usize) {
     }
 }
 
+/// How long `url`'s site still wants to be left alone, when it said no lately.
+pub fn quiet_left(url: &str) -> Option<Duration> {
+    let mut st = state().lock().ok()?;
+    let until = st.site(&host_of(url)).quiet_until?;
+    let left = until.saturating_duration_since(Instant::now());
+    (!left.is_zero()).then_some(left)
+}
+
 /// How many of our connections to `url`'s site are open now.
 pub fn open(url: &str) -> usize {
     state().lock().map(|mut st| st.site(&host_of(url)).active).unwrap_or(0)

@@ -54,8 +54,9 @@ pub struct App {
     pub add_url: Option<ui::addurl::AddUrl>,
     pub file_infos: Vec<ui::fileinfo::FileInfo>,
     pub progress: HashMap<u64, ui::progress::ProgressWin>,
-    /// Failed downloads that start again by themselves: when, and which try that is.
-    retry: HashMap<u64, (Instant, u32)>,
+    /// Failed downloads that start again by themselves: when, which try that is, and how much
+    /// was downloaded when it failed (a try that got further counts from the first again).
+    retry: HashMap<u64, (Instant, u32, u64)>,
     pub completes: Vec<ui::complete::Complete>,
     pub options: Option<ui::options::Options>,
     pub batch: Option<ui::batch::Batch>,
@@ -594,14 +595,19 @@ impl App {
             }
             Err(e) => {
                 item.status = Status::Failed;
-                let try_no = self.retry.get(&id).map_or(0, |r| r.1) + 1;
+                // A download that got further since its last failure is not failing over
+                // and over (a long one on a shaky network): its tries count from the first.
+                let try_no = match self.retry.get(&id) {
+                    Some(r) if item.downloaded <= r.2 => r.1 + 1,
+                    _ => 1,
+                };
                 match retry_wait(&e, try_no) {
                     // A reason that may pass (a busy site, the network): it starts again by
                     // itself after a wait, keeping what it downloaded.
                     Some(wait) => {
                         crate::util::log(&format!("download {id} failed ({e}); trying again in {} s ({try_no} of {RETRY_FAILED})", wait.as_secs()));
                         item.error = format!("{e} (trying again by itself in {} s, {try_no} of {RETRY_FAILED})", wait.as_secs());
-                        self.retry.insert(id, (Instant::now() + wait, try_no));
+                        self.retry.insert(id, (Instant::now() + wait, try_no, item.downloaded));
                     }
                     None => {
                         item.error = e;
@@ -1222,7 +1228,7 @@ fn retry_wait(e: &str, try_no: u32) -> Option<Duration> {
     let passing = busy
         || [
             "timed out", "connection failed", "connection broke", "closed the connection", "broke off",
-            "server had a problem", "(http 5", "status code 5", "stalled", "connection reset", "os error 10054",
+            "server had a problem", "(http 5", "status code 5", "stalled", "kept failing", "connection reset", "os error 10054",
             "os error 10060", "dns", "address could not be found", "could not be read", "piece could not be downloaded",
         ]
         .iter()
