@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Media Downloader Connector",
-  "version": "2.13.0",
+  "version": "2.14.0",
   "description": "Downloads with Media Downloader: catches the browser's downloads, adds right-click download options and a Download button on every video.",
   "icons": {
     "128": "icon.png"

@@ -1,3 +1,16 @@
+## Media Downloader 7.5.0
+
+The editor works like a real video editor now, and the app has a new icon.
+
+- **Space plays and pauses**, with sound, from wherever the playhead is. ← and → step one frame, Shift+← and Shift+→ one second, Home and End go to the start and the end.
+- **Cut anywhere.** Press **C** (or B) for the cut tool: a line follows the pointer with its time, and a click cuts there. Ctrl+K cuts at the playhead. **V** (or A) goes back to selecting.
+- **Pick up the pieces.** Click a clip to select it; Shift- or Ctrl-click, or drag across empty track, to select several. Drag clips to move them, drag their edges to shorten or lengthen them. Delete removes and leaves a gap; Shift+Delete closes the gap too.
+- **Snap and Magnetic.** With **Snap** on (S), clips and the playhead catch on cuts, marks and each other. With **Magnetic** on, clips always sit end to end: no gaps, and dragging one reorders them.
+- **Undo and Redo** (Ctrl+Z, Ctrl+Y), **zoom** (Ctrl+wheel, + and −, \ to fit the window) and a time ruler you can drag along. I and O mark a part to keep.
+- **Crop by hand.** Choose **Free** (or a shape such as 1:1) under Crop and drag the box on the picture: its corners and sides to size it, its inside to move it. Thirds lines show while you drag, and its size in pixels below. Click **Done** to see the result.
+- **A bigger editor window** that you can resize.
+- **A new icon**: a sound wave coming down to a point, green on dark green.
+
 ## Media Downloader 7.4.0
 
 The whole app is polished: every window, the recorders, the editor and the browser extension. The layout and the nine themes are the same.
