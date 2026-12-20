@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use egui::{Rect, pos2};
+use egui::{Rect, pos2, vec2};
 
 use super::editor::{self, CROP_PRESETS, Edit, MediaInfo, Piece, QUALITIES, RESOLUTIONS, ROTATIONS};
 use crate::dialogs::{Outcome, window};
@@ -276,9 +276,12 @@ impl MediaEditor {
     }
 
     fn slider(ui: &mut egui::Ui, rc: Rect, value: &mut f32, range: std::ops::RangeInclusive<f32>, enabled: bool) -> bool {
-        ui.put(rc, egui::Slider::new(value, range).show_value(true))
-            .changed()
-            && enabled
+        ui.add_enabled_ui(enabled, |ui| {
+            // As wide as its place, with room for the figure.
+            ui.spacing_mut().slider_width = (rc.width() - 58.0).max(40.0);
+            ui.put(rc, egui::Slider::new(value, range).trailing_fill(true).show_value(true)).changed()
+        })
+        .inner
     }
 
     fn body(&mut self, ui: &mut egui::Ui, o: egui::Pos2) -> Outcome<()> {
@@ -286,8 +289,23 @@ impl MediaEditor {
         let t = crate::i18n::t;
         let idle = self.export.is_none();
 
-        // Open.
-        if winui::button(ui, r(o, 16.0, 12.0, 100.0, 23.0), "Open...", ButtonKind::Normal, false, None).clicked()
+        // Open: in the middle while there is nothing to edit yet, then out of the way.
+        let view = r(o, 16.0, 46.0, PREVIEW.0, PREVIEW.1);
+        let empty = self.info.is_none();
+        let (at, kind) = if empty {
+            let all = r(o, 16.0, 16.0, W - 32.0, H - 64.0);
+            p.rect_filled(all, winui::PANEL, winui::FIELD());
+            p.rect_stroke(all, winui::PANEL, egui::Stroke::new(1.0_f32, winui::pal().border_soft), egui::StrokeKind::Inside);
+            let c = all.center();
+            crate::icons::Icon::MediaEditor.image(true).paint_at(ui, Rect::from_center_size(c - vec2(0.0, 62.0), vec2(48.0, 48.0)));
+            let line = if self.status.is_empty() { t("Open a video or a sound file") } else { &self.status };
+            p.text(c - vec2(0.0, 16.0), egui::Align2::CENTER_CENTER, winui::shorten(&p, line, all.width() - 40.0), winui::font(), winui::TEXT());
+            p.text(c + vec2(0.0, 4.0), egui::Align2::CENTER_CENTER, "Cut, crop, change speed or sound, then save a copy.", winui::font(), winui::MUTED());
+            (Rect::from_center_size(c + vec2(0.0, 38.0), vec2(120.0, 28.0)), ButtonKind::Default)
+        } else {
+            (r(o, 16.0, 12.0, 100.0, 24.0), ButtonKind::Normal)
+        };
+        if winui::button(ui, at, "Open...", kind, false, None).clicked()
             && idle
             && self.picking.is_none()
         {
@@ -318,9 +336,12 @@ impl MediaEditor {
         });
         winui::fit(ui, &p, o.x + 126.0, o.y + 28.0, &about, winui::TEXT(), o.x + W - 16.0, ("ed-about", 0));
 
+        if empty {
+            return self.close(ui, o);
+        }
+
         // The picture.
-        let view = r(o, 16.0, 46.0, PREVIEW.0, PREVIEW.1);
-        p.rect_filled(view, 0.0, egui::Color32::BLACK);
+        p.rect_filled(view, winui::PANEL, egui::Color32::BLACK);
         if let Some(tex) = &self.texture {
             let size = tex.size_vec2();
             let scale = (view.width() / size.x).min(view.height() / size.y);
@@ -331,37 +352,39 @@ impl MediaEditor {
         }
 
         // The timeline: the selection, the parts cut out, where we are.
-        let Some(info) = self.info else {
-            winui::fit(ui, &p, o.x + 16.0, o.y + H - 20.0, &self.status, winui::MUTED(), o.x + W - 16.0, ("ed-status", 0));
-            return self.close(ui, o);
-        };
+        let Some(info) = self.info else { return self.close(ui, o) };
         let line = r(o, 16.0, 372.0, PREVIEW.0, 26.0);
         let x_of = |s: f64| line.min.x + (s / info.duration.max(0.001)) as f32 * line.width();
-        p.rect_filled(line, 2.0, egui::Color32::from_gray(60));
+        p.rect_filled(line, winui::CONTROL, winui::pal().track);
         if let Some(e) = &self.edit {
             p.rect_filled(
                 Rect::from_x_y_ranges(x_of(e.start)..=x_of(e.end), line.y_range()),
-                2.0,
-                egui::Color32::from_rgb(56, 120, 200),
+                winui::CONTROL,
+                winui::ACCENT(),
             );
         }
         for (a, b) in &self.removed {
             p.rect_filled(
                 Rect::from_x_y_ranges(x_of(*a)..=x_of(*b), line.y_range()),
                 0.0,
-                egui::Color32::from_rgb(170, 50, 50),
+                winui::ERROR(),
             );
         }
         if let Some(a) = self.cut_from {
-            p.vline(x_of(a), line.y_range(), egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(230, 120, 60)));
+            p.vline(x_of(a), line.y_range(), egui::Stroke::new(2.0_f32, winui::pal().warn));
         }
-        p.vline(x_of(self.position), line.y_range(), egui::Stroke::new(2.0_f32, egui::Color32::WHITE));
-        let resp = ui.interact(line, egui::Id::new("media-editor-timeline"), egui::Sense::click_and_drag());
+        let resp = ui.interact(line.expand2(vec2(0.0, 4.0)), egui::Id::new("media-editor-timeline"), egui::Sense::CLICK | egui::Sense::DRAG);
+        if resp.hovered() || resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
         if let Some(at) = resp.interact_pointer_pos()
             && (resp.dragged() || resp.clicked())
         {
             self.position = (((at.x - line.min.x) / line.width()).clamp(0.0, 1.0) as f64) * info.duration;
         }
+        // Where we are, under the pointer in the same frame: a line edged to show on every colour.
+        let head = Rect::from_center_size(pos2(x_of(self.position), line.center().y), vec2(4.0, line.height() + 8.0));
+        p.rect(head, egui::CornerRadius::same(2), winui::TEXT(), egui::Stroke::new(1.0_f32, winui::BG()), egui::StrokeKind::Outside);
         winui::text(
             &p,
             o.x + 16.0,
@@ -371,8 +394,8 @@ impl MediaEditor {
         );
         let step = if info.fps > 0.0 { 1.0 / info.fps } else { 0.1 };
         let mut bx = 200.0;
-        for (label, delta) in [("<< 5 s", -5.0), ("< Frame", -step), ("Frame >", step), ("5 s >>", 5.0)] {
-            if winui::button(ui, r(o, bx, 402.0, 82.0, 23.0), label, ButtonKind::Normal, false, None).clicked() {
+        for (label, delta) in [("-5 s", -5.0), ("-1 frame", -step), ("+1 frame", step), ("+5 s", 5.0)] {
+            if winui::button(ui, r(o, bx, 402.0, 82.0, 24.0), label, ButtonKind::Normal, false, None).clicked() {
                 self.position = (self.position + delta).clamp(0.0, info.duration);
             }
             bx += 88.0;
@@ -381,29 +404,29 @@ impl MediaEditor {
         // Marks and cuts.
         let pos = self.position;
         let y = 434.0;
-        if winui::button(ui, r(o, 16.0, y, 110.0, 23.0), "Set start", ButtonKind::Normal, false, None).clicked()
+        if winui::button(ui, r(o, 16.0, y, 110.0, 24.0), "Set start", ButtonKind::Normal, false, None).clicked()
             && let Some(e) = &mut self.edit
         {
             e.start = pos.min(e.end - 0.05).max(0.0);
         }
-        if winui::button(ui, r(o, 132.0, y, 110.0, 23.0), "Set end", ButtonKind::Normal, false, None).clicked()
+        if winui::button(ui, r(o, 132.0, y, 110.0, 24.0), "Set end", ButtonKind::Normal, false, None).clicked()
             && let Some(e) = &mut self.edit
         {
             e.end = pos.max(e.start + 0.05).min(info.duration);
         }
         let cut_label = if self.cut_from.is_some() { "Cut out to here" } else { "Cut out from here" };
-        if winui::button(ui, r(o, 248.0, y, 140.0, 23.0), cut_label, ButtonKind::Normal, false, None).clicked() {
+        if winui::button(ui, r(o, 248.0, y, 140.0, 24.0), cut_label, ButtonKind::Normal, false, None).clicked() {
             match self.cut_from.take() {
                 Some(a) if (pos - a).abs() > 0.05 => self.removed.push((a.min(pos), a.max(pos))),
                 Some(_) => {}
                 None => self.cut_from = Some(pos),
             }
         }
-        if winui::button(ui, r(o, 394.0, y, 90.0, 23.0), "Undo cut", ButtonKind::Normal, false, None).clicked() {
+        if winui::button(ui, r(o, 394.0, y, 90.0, 24.0), "Undo cut", if self.removed.is_empty() && self.cut_from.is_none() { ButtonKind::Disabled } else { ButtonKind::Normal }, false, None).clicked() {
             self.cut_from = None;
             self.removed.pop();
         }
-        if winui::button(ui, r(o, 490.0, y, 86.0, 23.0), "Reset", ButtonKind::Normal, false, None).clicked() && idle {
+        if winui::button(ui, r(o, 490.0, y, 86.0, 24.0), "Reset", ButtonKind::Normal, false, None).clicked() && idle {
             self.edit = Some(Edit::new(&info));
             self.removed.clear();
             self.cut_from = None;
@@ -439,14 +462,14 @@ impl MediaEditor {
 
         row(&p, y, "Crop:");
         let crops: Vec<String> = CROP_PRESETS.iter().filter(|(n, _)| *n != "Custom").map(|(n, _)| t(n).to_owned()).collect();
-        if let Some(i) = self.combo(ui, "ed-crop", r(o, x0 + lw, y, cw, 21.0), t(&edit.crop_preset), &crops, video && idle) {
+        if let Some(i) = self.combo(ui, "ed-crop", r(o, x0 + lw, y, cw, 24.0), t(&edit.crop_preset), &crops, video && idle) {
             edit.crop_preset = CROP_PRESETS.iter().filter(|(n, _)| *n != "Custom").nth(i).map(|(n, _)| (*n).to_owned()).unwrap_or_default();
             edit.custom_crop = None;
         }
         y += 30.0;
         row(&p, y, "Rotate:");
         let rots: Vec<String> = ROTATIONS.iter().map(|s| (*s).to_owned()).collect();
-        if let Some(i) = self.combo(ui, "ed-rotate", r(o, x0 + lw, y, cw, 21.0), &edit.rotate.clone(), &rots, video && idle) {
+        if let Some(i) = self.combo(ui, "ed-rotate", r(o, x0 + lw, y, cw, 24.0), &edit.rotate.clone(), &rots, video && idle) {
             edit.rotate = ROTATIONS[i].to_owned();
         }
         y += 30.0;
@@ -463,27 +486,27 @@ impl MediaEditor {
         for (label, value) in [("Brightness:", &mut edit.brightness), ("Contrast:", &mut edit.contrast), ("Saturation:", &mut edit.saturation)] {
             row(&p, y, label);
             let mut v = *value;
-            if Self::slider(ui, r(o, x0 + lw, y, cw, 20.0), &mut v, -100.0..=100.0, video && idle) {
+            if Self::slider(ui, r(o, x0 + lw, y, cw, 24.0), &mut v, -100.0..=100.0, video && idle) {
                 *value = v.round();
             }
             y += 26.0;
         }
         row(&p, y, "Speed:");
         let mut speed = edit.speed as f32;
-        if Self::slider(ui, r(o, x0 + lw, y, cw, 20.0), &mut speed, 0.25..=4.0, idle) {
+        if Self::slider(ui, r(o, x0 + lw, y, cw, 24.0), &mut speed, 0.25..=4.0, idle) {
             edit.speed = (speed as f64 * 20.0).round() / 20.0;
         }
         y += 26.0;
         row(&p, y, "Volume %:");
         let mut vol = edit.volume_percent;
-        if Self::slider(ui, r(o, x0 + lw, y, cw, 20.0), &mut vol, 0.0..=300.0, idle && info.has_audio) {
+        if Self::slider(ui, r(o, x0 + lw, y, cw, 24.0), &mut vol, 0.0..=300.0, idle && info.has_audio) {
             edit.volume_percent = vol.round();
         }
         y += 26.0;
         for (label, value) in [("Fade in s:", &mut edit.fade_in), ("Fade out s:", &mut edit.fade_out)] {
             row(&p, y, label);
             let mut v = *value as f32;
-            if Self::slider(ui, r(o, x0 + lw, y, cw, 20.0), &mut v, 0.0..=10.0, idle && info.has_audio) {
+            if Self::slider(ui, r(o, x0 + lw, y, cw, 24.0), &mut v, 0.0..=10.0, idle && info.has_audio) {
                 *value = (v as f64 * 10.0).round() / 10.0;
             }
             y += 26.0;
@@ -495,13 +518,13 @@ impl MediaEditor {
         y += 30.0;
         row(&p, y, "Size:");
         let sizes: Vec<String> = RESOLUTIONS.iter().map(|(n, _)| t(n).to_owned()).collect();
-        if let Some(i) = self.combo(ui, "ed-size", r(o, x0 + lw, y, cw, 21.0), t(&edit.resolution), &sizes, video && idle) {
+        if let Some(i) = self.combo(ui, "ed-size", r(o, x0 + lw, y, cw, 24.0), t(&edit.resolution), &sizes, video && idle) {
             edit.resolution = RESOLUTIONS[i].0.to_owned();
         }
         y += 30.0;
         row(&p, y, "Quality:");
         let qs: Vec<String> = QUALITIES.iter().map(|q| t(q).to_owned()).collect();
-        if let Some(i) = self.combo(ui, "ed-quality", r(o, x0 + lw, y, cw, 21.0), t(&edit.quality), &qs, video && idle) {
+        if let Some(i) = self.combo(ui, "ed-quality", r(o, x0 + lw, y, cw, 24.0), t(&edit.quality), &qs, video && idle) {
             edit.quality = QUALITIES[i].to_owned();
         }
         y += 30.0;
@@ -512,7 +535,7 @@ impl MediaEditor {
             ["mp3", "m4a", "wav"].map(String::from).to_vec()
         };
         let shown = self.format.clone();
-        if let Some(i) = self.combo(ui, "ed-format", r(o, x0 + lw, y, cw, 21.0), &shown, &formats, idle) {
+        if let Some(i) = self.combo(ui, "ed-format", r(o, x0 + lw, y, cw, 24.0), &shown, &formats, idle) {
             self.format = formats[i].clone();
         }
         if self.edit.as_ref() != Some(&edit) {
@@ -525,15 +548,15 @@ impl MediaEditor {
             let done = x.done.load(Ordering::Relaxed) as f64 / 1000.0;
             let frac = (done / x.total.max(0.001)).clamp(0.0, 1.0) as f32;
             winui::progress_bar(&p, r(o, 16.0, by + 4.0, 560.0, 16.0), Some(frac), ui.input(|i| i.time));
-            if winui::button(ui, r(o, W - 236.0, by, 100.0, 23.0), "Cancel", ButtonKind::Normal, false, None).clicked() {
+            if winui::button(ui, r(o, W - 236.0, by, 100.0, 24.0), "Cancel", ButtonKind::Normal, false, None).clicked() {
                 x.cancel.store(true, Ordering::Relaxed);
             }
         } else {
-            if winui::button(ui, r(o, W - 236.0, by, 100.0, 23.0), "Export", ButtonKind::Default, false, None).clicked() {
+            if winui::button(ui, r(o, W - 236.0, by, 100.0, 24.0), "Export", ButtonKind::Default, false, None).clicked() {
                 self.start_export();
             }
             if video
-                && winui::button(ui, r(o, W - 130.0, by, 114.0, 23.0), "Save frame...", ButtonKind::Normal, false, None).clicked()
+                && winui::button(ui, r(o, W - 130.0, by, 114.0, 24.0), "Save frame...", ButtonKind::Normal, false, None).clicked()
                 && let (Some(ff), Some(file), Some(e)) = (self.ffmpeg.clone(), self.file.clone(), self.edit.clone())
                 && let Ok(filters) = editor::video_filters(&info, &e, None)
             {
@@ -556,7 +579,7 @@ impl MediaEditor {
     }
 
     fn close(&mut self, ui: &mut egui::Ui, o: egui::Pos2) -> Outcome<()> {
-        let pressed = winui::button(ui, r(o, W - 90.0, H - 34.0, 74.0, 23.0), "Close", ButtonKind::Normal, false, None).clicked();
+        let pressed = winui::button(ui, r(o, W - 90.0, H - 36.0, 74.0, 24.0), "Close", ButtonKind::Normal, false, None).clicked();
         if (pressed || (self.open.is_none() && winui::escape_pressed(ui))) && !self.busy() {
             Outcome::Closed
         } else {

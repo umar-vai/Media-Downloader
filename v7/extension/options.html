@@ -1,13 +1,37 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>Media Downloader Connector</title>
+<html lang="en"><head><meta charset="utf-8"><title>Media Downloader Connector</title>
 <style>
- body{font:14px Segoe UI,system-ui,sans-serif;max-width:620px;margin:40px auto;padding:0 16px;line-height:1.45}
- input[type=text],textarea{width:100%;box-sizing:border-box;padding:8px;margin:8px 0;font:13px Consolas,monospace}
- textarea{min-height:170px}
- button{padding:8px 18px}
- h2{font-size:16px;margin-top:28px}
- .hint{color:#555;font-size:13px}
- label{display:block;margin:8px 0}
+  :root{
+    color-scheme:light dark;
+    --bg:#f0f0f0;--field:#fff;--text:#1b1b1b;--muted:#636363;--line:#dcdcdc;--edge:#8a8a8a;
+    --accent:#0078d4;--accent-hot:#1779c3;--on-accent:#fff;--hover:#e5f1fb;--down:#cce4f7;--good:#0e720e;--bad:#bc291b;
+    --ease-out:cubic-bezier(.23,1,.32,1);
+  }
+  @media (prefers-color-scheme:dark){:root{
+    --bg:#202020;--field:#2b2b2b;--text:#f0f0f0;--muted:#b0b0b0;--line:#3d3d3d;--edge:#7a7a7a;
+    --accent:#2f70b9;--accent-hot:#4378b2;--on-accent:#fff;--hover:#333b44;--down:#19344f;--good:#6ccb5f;--bad:#ff99a4;
+  }}
+  *{box-sizing:border-box}
+  button{font:inherit;min-height:32px;padding:6px 14px;border:1px solid var(--line);border-radius:4px;background:var(--field);color:var(--text);
+    cursor:pointer;transition:transform 160ms var(--ease-out),background-color 120ms ease,border-color 120ms ease}
+  @media (hover:hover) and (pointer:fine){button:hover:not(:disabled){background:var(--hover);border-color:var(--accent)}}
+  button:active:not(:disabled){transform:scale(.97);background:var(--down)}
+  button.main{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
+  @media (hover:hover) and (pointer:fine){button.main:hover:not(:disabled){background:var(--accent-hot)}}
+  button:disabled{opacity:.6;cursor:default}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  @media (prefers-reduced-motion:reduce){button{transition:background-color 120ms ease,border-color 120ms ease}button:active:not(:disabled){transform:none}}
+  body{font:14px/1.5 "Segoe UI",system-ui,sans-serif;max-width:620px;margin:32px auto;padding:0 16px;background:var(--bg);color:var(--text)}
+  h1{font-size:20px;font-weight:600}
+  h2{font-size:16px;font-weight:600;margin:28px 0 8px}
+  input[type=text],input[type=number],textarea{padding:8px;border:1px solid var(--edge);border-radius:4px;background:var(--field);color:var(--text);font:13px Consolas,monospace}
+  input[type=text],textarea{width:100%;margin:8px 0}
+  input:focus-visible,textarea:focus-visible{outline-offset:-1px}
+  input[type=checkbox]{accent-color:var(--accent)}
+  textarea{min-height:170px}
+  .hint{color:var(--muted);font-size:13px}
+  label{display:block;margin:8px 0}
+  #state{margin-left:8px;color:var(--good)}
 </style></head><body>
 <h1>Media Downloader Connector</h1>
 <h2>1. Connection</h2>
@@ -32,6 +56,6 @@ Hold <b>Alt</b> while clicking a link to let the browser download it.</p>
 One site per line. <code>example.com</code> also covers <code>www.example.com</code> and every other subdomain.
 Lines that start with <code>#</code> are notes.</p>
 <textarea id="blocked" spellcheck="false" placeholder="# Sites where Media Downloader must never run&#10;netflix.com&#10;bank.example.com"></textarea>
-<p><button id="save">Save</button> <span id="state"></span></p>
+<p><button id="save" class="main">Save</button> <span id="state" role="status"></span></p>
 <p class="hint">Reload open tabs after saving so the change applies to them.</p>
 <script src="options.js"></script></body></html>

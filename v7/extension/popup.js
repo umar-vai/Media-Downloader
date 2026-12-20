@@ -1,9 +1,11 @@
 const api = typeof browser !== "undefined" ? browser : chrome;
 const msg = document.getElementById("msg");
 async function send(message) {
+  msg.className = "";
   msg.textContent = "Sending...";
   const r = await api.runtime.sendMessage(message);
-  msg.textContent = r && r.ok ? "Added to Media Downloader." : (r && r.error) || "Failed.";
+  msg.textContent = r && r.ok ? "Added to Media Downloader." : (r && r.error) || "Could not send it. Is Media Downloader running?";
+  msg.className = r && r.ok ? "good" : "bad";
 }
 (async () => {
   const [tab] = await api.tabs.query({active: true, currentWindow: true});

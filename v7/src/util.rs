@@ -77,6 +77,11 @@ pub fn duration(secs: f64) -> String {
 }
 
 /// Thousands with commas: 12,345,678.
+/// "1 download", "2 downloads", "1,284 downloads".
+pub fn count(n: usize, one: &str) -> String {
+    format!("{} {one}{}", integer(n as u64), if n == 1 { "" } else { "s" })
+}
+
 pub fn integer(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();

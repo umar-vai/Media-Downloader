@@ -196,7 +196,7 @@ impl AudioRecorder {
         if let Some(i) = Self::combo(
             ui,
             "rec-speaker",
-            r(o, 34.0, 36.0, W - 50.0, 21.0),
+            r(o, 34.0, 36.0, W - 50.0, 24.0),
             &shown,
             &outs,
             &mut self.speaker_open,
@@ -214,7 +214,7 @@ impl AudioRecorder {
         if let Some(i) = Self::combo(
             ui,
             "rec-mic",
-            r(o, 34.0, 86.0, W - 50.0, 21.0),
+            r(o, 34.0, 86.0, W - 50.0, 24.0),
             &shown,
             &ins,
             &mut self.mic_open,
@@ -229,25 +229,25 @@ impl AudioRecorder {
             (None, Some(m)) => m.levels(),
             _ => (0.0, 0.0),
         };
-        winui::label(&p, o.x + 16.0, o.y + 130.0, t("System"), true);
+        winui::label(&p, o.x + 16.0, o.y + 127.0, t("System"), true);
         winui::meter(&p, r(o, 90.0, 120.0, W - 106.0, 12.0), sys);
-        winui::label(&p, o.x + 16.0, o.y + 150.0, t("Microphone"), true);
+        winui::label(&p, o.x + 16.0, o.y + 147.0, t("Microphone"), true);
         winui::meter(&p, r(o, 90.0, 140.0, W - 106.0, 12.0), mic);
 
         // What to save.
         let mut wav = self.settings.save_wav;
-        if winui::checkbox(ui, pos2(o.x + 16.0, o.y + 168.0), &mut wav, "WAV", idle).changed() {
+        if winui::checkbox(ui, pos2(o.x + 16.0, o.y + 169.5), &mut wav, "WAV", idle).changed() {
             self.settings.save_wav = wav;
         }
         let mut mp3 = self.settings.save_mp3;
-        if winui::checkbox(ui, pos2(o.x + 90.0, o.y + 168.0), &mut mp3, "MP3", idle).changed() {
+        if winui::checkbox(ui, pos2(o.x + 90.0, o.y + 169.5), &mut mp3, "MP3", idle).changed() {
             self.settings.save_mp3 = mp3;
         }
         let rates: Vec<String> = MP3_BITRATES.iter().map(|b| format!("{b} kbps")).collect();
         if let Some(i) = Self::combo(
             ui,
             "rec-rate",
-            r(o, 160.0, 164.0, 100.0, 21.0),
+            r(o, 160.0, 164.0, 100.0, 24.0),
             &format!("{} kbps", self.settings.mp3_bitrate),
             &rates,
             &mut self.rate_open,
@@ -269,7 +269,7 @@ impl AudioRecorder {
             o.x + W - 104.0,
             ("rec-folder", 0),
         );
-        if winui::button(ui, r(o, W - 96.0, 196.0, 80.0, 23.0), "Change...", ButtonKind::Normal, false, None)
+        if winui::button(ui, r(o, W - 96.0, 196.0, 80.0, 24.0), "Change...", if idle { ButtonKind::Normal } else { ButtonKind::Disabled }, false, None)
             .clicked()
             && idle
         {
@@ -288,9 +288,11 @@ impl AudioRecorder {
         // Time, status and the buttons.
         let elapsed = self.session.as_ref().map(Session::elapsed).unwrap_or_default();
         let secs = elapsed.as_secs();
+        let dot = self.session.as_ref().map(|s| s.state() == State::Recording);
+        super::record_dot(&p, pos2(o.x + 21.0, o.y + 244.0), dot);
         winui::text(
             &p,
-            o.x + 16.0,
+            o.x + if dot.is_some() { 32.0 } else { 16.0 },
             o.y + 248.0,
             &format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60),
             winui::TEXT(),
@@ -298,21 +300,21 @@ impl AudioRecorder {
         winui::fit(
             ui,
             &p,
-            o.x + 90.0,
+            o.x + 100.0,
             o.y + 248.0,
             &self.status,
             winui::MUTED(),
             o.x + W - 16.0,
             ("rec-status", 0),
         );
-        let y = H - 34.0;
+        let y = H - 36.0;
         let state = self.session.as_ref().map(Session::state);
         let record_label = match state {
             None => "Record",
             Some(State::Recording) => "Pause",
             Some(State::Paused) => "Resume",
         };
-        if winui::button(ui, r(o, 16.0, y, 90.0, 23.0), record_label, ButtonKind::Default, false, None)
+        if winui::button(ui, r(o, 16.0, y, 90.0, 24.0), record_label, ButtonKind::Default, false, None)
             .clicked()
             && self.finishing.is_none()
         {
@@ -330,19 +332,19 @@ impl AudioRecorder {
                 }
             }
         }
-        if winui::button(ui, r(o, 114.0, y, 90.0, 23.0), "Stop", ButtonKind::Normal, false, None)
+        if winui::button(ui, r(o, 114.0, y, 90.0, 24.0), "Stop", if self.session.is_some() { ButtonKind::Normal } else { ButtonKind::Disabled }, false, None)
             .clicked()
             && self.session.is_some()
         {
             self.stop();
         }
-        if winui::button(ui, r(o, 212.0, y, 110.0, 23.0), "Open folder", ButtonKind::Normal, false, None)
+        if winui::button(ui, r(o, 212.0, y, 110.0, 24.0), "Open folder", ButtonKind::Normal, false, None)
             .clicked()
         {
             let _ = std::fs::create_dir_all(&self.settings.output_dir);
             crate::launch::open(&self.settings.output_dir);
         }
-        let close = winui::button(ui, r(o, W - 96.0, y, 80.0, 23.0), "Close", ButtonKind::Normal, false, None)
+        let close = winui::button(ui, r(o, W - 96.0, y, 80.0, 24.0), "Close", ButtonKind::Normal, false, None)
             .clicked();
         if (close || winui::escape_pressed(ui)) && !self.busy() {
             self.save_settings();

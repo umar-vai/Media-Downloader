@@ -147,27 +147,41 @@ impl Icon {
         )
     }
 
-    pub fn source(self, enabled: bool) -> ImageSource<'static> {
+    /// Drawn with a gradient from `a` to `b`, each made once.
+    fn inked(self, a: &str, b: &str) -> Image<'static> {
         use std::cell::RefCell;
         use std::collections::HashMap;
+        type Made = HashMap<(Icon, String), ImageSource<'static>>;
         thread_local! {
-            static MADE: RefCell<HashMap<(Icon, bool), ImageSource<'static>>> = RefCell::default();
+            static MADE: RefCell<Made> = RefCell::default();
         }
-        MADE.with(|m| {
+        let source = MADE.with(|m| {
             m.borrow_mut()
-                .entry((self, enabled))
+                .entry((self, format!("{a}{b}")))
                 .or_insert_with(|| {
-                    let (a, b) = if enabled { self.gradient() } else { ("#b8b8b8", "#a0a0a0") };
-                    let uri: &'static str =
-                        Box::leak(format!("bytes://md/{:?}-{}.svg", self, if enabled { "on" } else { "off" }).into_boxed_str());
+                    let uri = format!("bytes://md/{self:?}-{}{}.svg", &a[1..], &b[1..]);
                     ImageSource::Bytes { uri: uri.into(), bytes: egui::load::Bytes::Shared(self.svg(a, b).into_bytes().into()) }
                 })
                 .clone()
-        })
+        });
+        Image::new(source)
     }
 
+    /// In its own colours, or greyed as the theme greys.
     pub fn image(self, enabled: bool) -> Image<'static> {
-        Image::new(self.source(enabled))
+        if enabled {
+            let (a, b) = self.gradient();
+            self.inked(a, b)
+        } else {
+            // The settled theme's grey: while one fades to another a new picture a frame would pile up.
+            self.plain(crate::ui::theme::target().disabled)
+        }
+    }
+
+    /// In one colour.
+    pub fn plain(self, c: egui::Color32) -> Image<'static> {
+        let ink = format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
+        self.inked(&ink, &ink)
     }
 
     pub fn of_category(c: crate::util::Category) -> Icon {

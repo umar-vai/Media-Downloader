@@ -25,6 +25,8 @@ pub struct ProgressWin {
     pub id: u64,
     pub details: bool,
     pub failed: bool,
+    /// "Show details" was pressed here: they fade in.
+    opened: bool,
 }
 
 const W: f32 = 520.0;
@@ -54,7 +56,7 @@ fn hex(v: u32) -> Color32 {
 
 impl ProgressWin {
     pub fn new(id: u64, details: bool) -> Self {
-        ProgressWin { id, details, failed: false }
+        ProgressWin { id, details, failed: false, opened: false }
     }
 
     pub fn show(&mut self, ctx: &egui::Context, item: &Item, live: Option<&Live>, glide: &mut Glide) -> Action {
@@ -135,7 +137,7 @@ impl ProgressWin {
                 ),
             ];
             for (label, value, color) in rows {
-                winui::text(&p, o.x + 20.0, o.y + y, label, winui::TEXT());
+                winui::text(&p, o.x + 20.0, o.y + y, label, winui::MUTED());
                 winui::fit(ui, &p, o.x + 140.0, o.y + y, &value, color, o.x + W - 20.0, ("pg", label, self.id));
                 y += 18.0;
             }
@@ -146,35 +148,39 @@ impl ProgressWin {
             } else if running {
                 winui::progress_bar(&p, bar, frac.map(|f| f as f32), now);
             } else {
-                winui::progress_bar(&p, bar, Some(frac.unwrap_or(0.0) as f32), 0.0);
+                // Standing still: the colour the list gives a stopped one.
+                let c = if item.status == Status::Paused { winui::pal().warn } else { winui::pal().bar_bottom };
+                winui::bar(&p, bar, 0.0, frac.unwrap_or(0.0) as f32, c);
             }
 
             // Buttons.
             let by = 196.0;
-            let details_label = if self.details { "<< Hide details" } else { "Show details >>" };
-            if winui::button(ui, r(o, 12.0, by, 120.0, 26.0), details_label, ButtonKind::Normal, false, None).clicked() {
+            let details_label = if self.details { "Hide details" } else { "Show details" };
+            if winui::button(ui, r(o, 12.0, by, 120.0, 28.0), details_label, ButtonKind::Normal, false, None).clicked() {
                 self.details = !self.details;
+                self.opened = self.details;
+                crate::motion::reset(ui.ctx(), egui::Id::new(("pg-details", self.id)));
             }
             match item.status {
                 Status::Downloading | Status::Queued => {
-                    if winui::button(ui, r(o, W - 220.0, by, 100.0, 26.0), "Pause", ButtonKind::Normal, false, None).clicked() {
+                    if winui::button(ui, r(o, W - 220.0, by, 100.0, 28.0), "Pause", ButtonKind::Normal, false, None).clicked() {
                         action = Action::Pause;
                     }
                 }
                 Status::Paused => {
-                    if winui::button(ui, r(o, W - 220.0, by, 100.0, 26.0), "Resume", ButtonKind::Default, false, None).clicked() {
+                    if winui::button(ui, r(o, W - 220.0, by, 100.0, 28.0), "Resume", ButtonKind::Default, false, None).clicked() {
                         action = Action::Resume;
                     }
                 }
                 Status::Failed => {
-                    if winui::button(ui, r(o, W - 220.0, by, 100.0, 26.0), "Try again", ButtonKind::Default, false, None).clicked() {
+                    if winui::button(ui, r(o, W - 220.0, by, 100.0, 28.0), "Try again", ButtonKind::Default, false, None).clicked() {
                         action = Action::Retry;
                     }
                 }
                 Status::Complete => {}
             }
             let cancel_label = if item.status == Status::Failed || item.status == Status::Paused { "Close" } else { "Cancel" };
-            if winui::button(ui, r(o, W - 112.0, by, 100.0, 26.0), cancel_label, ButtonKind::Normal, false, None).clicked() {
+            if winui::button(ui, r(o, W - 112.0, by, 100.0, 28.0), cancel_label, ButtonKind::Normal, false, None).clicked() {
                 action = if cancel_label == "Close" { Action::Close } else { Action::Cancel };
             }
             if winui::escape_pressed(ui) {
@@ -182,8 +188,12 @@ impl ProgressWin {
             }
 
             if self.details {
+                let mut p = p.clone();
+                if self.opened {
+                    p.multiply_opacity(crate::motion::appear(ui.ctx(), egui::Id::new(("pg-details", self.id)), crate::motion::APPEAR));
+                }
                 segment_bar(&p, r(o, 12.0, 232.0, W - 24.0, 13.0), total, &drawn.parts, &l);
-                connections(ui, &p, r(o, 12.0, 254.0, W - 24.0, h_details_table()), &l);
+                connections(&p, r(o, 12.0, 254.0, W - 24.0, h_details_table()), &l);
             }
             if drawn.busy && running {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
@@ -210,8 +220,14 @@ fn segment_bar(p: &egui::Painter, rc: Rect, total: Option<u64>, drawn: &[(u64, f
     let w = rc.width() as f64;
     let rows = SEG_ROWS.len() as f32;
     let row_h = rc.height() / rows;
+    let dark = winui::pal().dark;
     for (i, (missing, _, _)) in SEG_ROWS.iter().enumerate() {
         let y = rc.min.y + i as f32 * row_h;
+        if dark {
+            // IDM's pale rest of the bar glares in a dark window.
+            p.rect_filled(rc, CornerRadius::ZERO, winui::pal().track);
+            break;
+        }
         p.rect_filled(Rect::from_min_size(pos2(rc.min.x, y), vec2(rc.width(), row_h + 0.5)), CornerRadius::ZERO, hex(*missing));
     }
     let Some(total) = total.filter(|t| *t > 0) else {
@@ -245,14 +261,14 @@ fn segment_bar(p: &egui::Painter, rc: Rect, total: Option<u64>, drawn: &[(u64, f
 }
 
 /// The connections' table: N., Downloaded, Info.
-fn connections(ui: &mut egui::Ui, p: &egui::Painter, rc: Rect, l: &Live) {
-    p.rect_filled(rc, CornerRadius::ZERO, winui::FIELD());
-    p.rect_stroke(rc, CornerRadius::ZERO, Stroke::new(1.0_f32, winui::pal().border), StrokeKind::Inside);
+fn connections(p: &egui::Painter, rc: Rect, l: &Live) {
+    p.rect_filled(rc, winui::PANEL, winui::FIELD());
+    p.rect_stroke(rc, winui::PANEL, Stroke::new(1.0_f32, winui::pal().border_soft), StrokeKind::Inside);
     let head = Rect::from_min_size(rc.min, vec2(rc.width(), 20.0));
-    winui::gradient_rect(p, head.shrink(1.0), winui::pal().header_top, winui::pal().header_bottom);
+    p.line_segment([head.left_bottom(), head.right_bottom()], Stroke::new(1.0_f32, winui::pal().border_soft));
     let cols = [(6.0, "N."), (50.0, "Downloaded"), (170.0, "Info")];
     for (x, t) in cols {
-        p.text(pos2(rc.min.x + x, head.center().y), Align2::LEFT_CENTER, t, winui::font(), winui::TEXT());
+        p.text(pos2(rc.min.x + x, head.center().y), Align2::LEFT_CENTER, t, winui::font(), winui::MUTED());
     }
     let clip = p.with_clip_rect(rc.shrink(1.0));
     let mut y = head.max.y + 2.0;
@@ -268,5 +284,4 @@ fn connections(ui: &mut egui::Ui, p: &egui::Painter, rc: Rect, l: &Live) {
         clip.text(pos2(rc.min.x + 170.0, y + 9.0), Align2::LEFT_CENTER, winui::shorten(&clip, info, rc.width() - 180.0), winui::font(), winui::TEXT());
         y += 18.0;
     }
-    let _ = ui;
 }

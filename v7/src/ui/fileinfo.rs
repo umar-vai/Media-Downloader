@@ -153,13 +153,13 @@ impl FileInfo {
         dialogs::window_ex(ctx, &key, title, [W, h], true, winui::BG(), self.nth, true, |ui, o| {
             let p = ui.painter().clone();
             let mut y = 14.0;
-            winui::text(&p, o.x + 14.0, o.y + y + 4.0, "URL", winui::TEXT());
+            winui::text(&p, o.x + 14.0, o.y + y + 4.0, "URL", winui::MUTED());
             winui::readonly_field(ui, r(o, 90.0, y - 8.0, W - 104.0, 22.0), &self.nd.url, ("fi-url", &key));
             y += 30.0;
-            winui::text(&p, o.x + 14.0, o.y + y + 4.0, "Save As", winui::TEXT());
+            winui::text(&p, o.x + 14.0, o.y + y + 4.0, "Save as", winui::MUTED());
             winui::text_field(ui, r(o, 90.0, y - 8.0, W - 104.0, 24.0), &mut self.name, ("fi-name", &key), true);
             y += 32.0;
-            winui::text(&p, o.x + 14.0, o.y + y + 4.0, "Save to", winui::TEXT());
+            winui::text(&p, o.x + 14.0, o.y + y + 4.0, "Save to", winui::MUTED());
             winui::text_field(ui, r(o, 90.0, y - 8.0, W - 190.0, 24.0), &mut self.folder, ("fi-folder", &key), true);
             if winui::button(ui, r(o, W - 94.0, y - 8.0, 80.0, 24.0), "Browse...", ButtonKind::Normal, false, None).clicked() {
                 let from = self.folder.clone();
@@ -170,11 +170,11 @@ impl FileInfo {
             }
             y += 30.0;
             if video {
-                winui::text(&p, o.x + 14.0, o.y + y + 4.0, "Download", winui::TEXT());
-                if winui::radio(ui, o + egui::vec2(90.0, y - 6.0), self.mode == "Video", "Video", true) {
+                winui::text(&p, o.x + 14.0, o.y + y + 4.0, "Download", winui::MUTED());
+                if winui::radio(ui, o + egui::vec2(90.0, y - 3.5), self.mode == "Video", "Video", true) {
                     self.mode = "Video".into();
                 }
-                if winui::radio(ui, o + egui::vec2(160.0, y - 6.0), self.mode == "Audio", "Audio only", true) {
+                if winui::radio(ui, o + egui::vec2(160.0, y - 3.5), self.mode == "Audio", "Audio only", true) {
                     self.mode = "Audio".into();
                 }
                 if self.mode == "Video" {
@@ -190,14 +190,14 @@ impl FileInfo {
                     }
                     let at = items.iter().position(|q| *q == self.quality).unwrap_or(0);
                     let list: Vec<&str> = items.iter().map(String::as_str).collect();
-                    winui::text(&p, o.x + 270.0, o.y + y + 4.0, "Quality", winui::TEXT());
+                    winui::text(&p, o.x + 270.0, o.y + y + 4.0, "Quality", winui::MUTED());
                     if let Some(i) = winui::combo_light(ui, r(o, 320.0, y - 8.0, 130.0, 24.0), &list, at, true, &format!("{key}-q")) {
                         self.quality = items[i].clone();
                     }
                 } else {
                     let formats = ["mp3", "m4a", "opus", "flac", "wav"];
                     let at = formats.iter().position(|f| *f == self.audio_format).unwrap_or(0);
-                    winui::text(&p, o.x + 270.0, o.y + y + 4.0, "Format", winui::TEXT());
+                    winui::text(&p, o.x + 270.0, o.y + y + 4.0, "Format", winui::MUTED());
                     if let Some(i) = winui::combo_light(ui, r(o, 320.0, y - 8.0, 130.0, 24.0), &formats, at, true, &format!("{key}-a")) {
                         self.audio_format = formats[i].to_string();
                     }
@@ -232,9 +232,9 @@ impl FileInfo {
                 winui::fit(ui, &p, o.x + 14.0, o.y + h - 46.0, &self.status, winui::ERROR(), o.x + W - 14.0, ("fi-status", &key));
             }
             let by = h - 36.0;
-            let start = winui::button(ui, r(o, W - 352.0, by, 130.0, 26.0), "Start Download", ButtonKind::Accent, false, None);
-            let later = winui::button(ui, r(o, W - 214.0, by, 110.0, 26.0), "Download Later", ButtonKind::Normal, false, None);
-            let cancel = winui::button(ui, r(o, W - 96.0, by, 82.0, 26.0), "Cancel", ButtonKind::Normal, false, None);
+            let start = winui::button(ui, r(o, W - 352.0, by, 130.0, 28.0), "Start download", ButtonKind::Accent, false, None);
+            let later = winui::button(ui, r(o, W - 214.0, by, 110.0, 28.0), "Download later", ButtonKind::Normal, false, None);
+            let cancel = winui::button(ui, r(o, W - 96.0, by, 82.0, 28.0), "Cancel", ButtonKind::Normal, false, None);
             if cancel.clicked() || winui::escape_pressed(ui) {
                 return Outcome::Closed;
             }

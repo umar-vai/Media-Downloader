@@ -687,3 +687,11 @@ pub fn apps_use_dark_theme() -> bool {
     };
     r == 0 && value == 0
 }
+
+/// Settings → Accessibility → Visual effects → Animation effects.
+pub fn animations_on() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
+    let mut on: i32 = 1;
+    let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut on as *mut i32 as *mut _, 0) };
+    ok == 0 || on != 0
+}

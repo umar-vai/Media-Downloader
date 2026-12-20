@@ -37,18 +37,18 @@ pub fn show(ctx: &egui::Context, up: &mut Updater) -> Outcome<()> {
         }
         match &state {
             State::Available { .. } => {
-                if winui::button(ui, r(o, W - 300.0, H - 40.0, 190.0, 26.0), "Download and install", ButtonKind::Accent, false, None).clicked() {
+                if winui::button(ui, r(o, W - 300.0, H - 40.0, 190.0, 28.0), "Download and install", ButtonKind::Accent, false, None).clicked() {
                     up.install();
                 }
             }
             State::Checking | State::Downloading(_) | State::Installing => {}
             _ => {
-                if winui::button(ui, r(o, W - 260.0, H - 40.0, 150.0, 26.0), "Check for updates", ButtonKind::Normal, false, None).clicked() {
+                if winui::button(ui, r(o, W - 260.0, H - 40.0, 150.0, 28.0), "Check for updates", ButtonKind::Normal, false, None).clicked() {
                     up.check(true);
                 }
             }
         }
-        let close = winui::button(ui, r(o, W - 100.0, H - 40.0, 88.0, 26.0), "Close", ButtonKind::Default, false, None);
+        let close = winui::button(ui, r(o, W - 100.0, H - 40.0, 88.0, 28.0), "Close", ButtonKind::Default, false, None);
         if close.clicked() || winui::escape_pressed(ui) {
             return Outcome::Done(());
         }

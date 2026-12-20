@@ -1080,6 +1080,7 @@ impl eframe::App for App {
             self.show_window(ctx);
         }
         ui::theme::follow_windows(ctx);
+        ui::theme::tick(ctx);
         self.update.tick();
         ui::theme::title_bar(ctx);
         self.take_events(ctx);
@@ -1128,7 +1129,8 @@ impl eframe::App for App {
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        [0.94, 0.94, 0.94, 1.0]
+        // The theme's: it shows in the hairlines between panels.
+        ui::theme::pal().bg.to_normalized_gamma_f32()
     }
 }
 

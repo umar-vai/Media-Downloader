@@ -1,11 +1,12 @@
 //! The main window, as IDM's: the menu, the toolbar of big buttons, the categories on the left,
 //! the download list with its gliding progress bars, and the status bar.
 
-use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::app::App;
 use crate::icons::Icon;
 use crate::model::{Item, Kind, Status};
+use crate::motion;
 use crate::util::{self, Category};
 use crate::winui::{self, ButtonKind};
 
@@ -29,25 +30,60 @@ pub enum Col {
     Site,
 }
 
+/// The columns, and how wide each is before anyone drags one.
 const COLS: [(Col, &str, f32); 7] = [
-    (Col::Name, "File Name", 300.0),
-    (Col::Size, "Size", 82.0),
-    (Col::Status, "Status", 160.0),
-    (Col::TimeLeft, "Time left", 82.0),
-    (Col::Rate, "Transfer rate", 96.0),
-    (Col::Date, "Last Try Date", 118.0),
-    (Col::Site, "Description", 160.0),
+    (Col::Name, "File name", 300.0),
+    (Col::Size, "Size", 78.0),
+    (Col::Status, "Status", 150.0),
+    (Col::TimeLeft, "Time left", 78.0),
+    (Col::Rate, "Transfer rate", 104.0),
+    (Col::Date, "Last try", 118.0),
+    (Col::Site, "Description", 150.0),
 ];
+
+/// The name never gets narrower than this by itself.
+const NAME_LEAST: f32 = 200.0;
+
+/// Figures line up on their last digit.
+fn right_aligned(c: Col) -> bool {
+    matches!(c, Col::Size | Col::TimeLeft | Col::Rate)
+}
+
+/// The columns' widths in a list `room` wide: as they were dragged, or the name takes what the
+/// others leave.
+fn column_widths(kept: &[f32], room: f32) -> Vec<f32> {
+    if kept.len() == COLS.len() {
+        return kept.iter().map(|w| w.clamp(40.0, 900.0)).collect();
+    }
+    let mut w: Vec<f32> = COLS.iter().map(|c| c.2).collect();
+    let others = |w: &[f32]| w[1..].iter().sum::<f32>();
+    // Short of room, the others give some up first, the description most, down to what still
+    // shows their figures whole.
+    for (i, least) in [(6, 64.0), (2, 116.0), (4, 100.0), (3, 68.0), (1, 74.0)] {
+        let short = NAME_LEAST + others(&w) - room;
+        if short > 0.0 {
+            w[i] = (w[i] - short).max(least);
+        }
+    }
+    w[0] = (room - others(&w)).max(NAME_LEAST);
+    w
+}
 
 pub struct MainState {
     pub selected: Vec<u64>,
     anchor: Option<u64>,
+    /// The row the arrow keys are on.
+    cursor: Option<u64>,
     pub filter: Filter,
     sort: (Col, bool),
     pub search: String,
     /// The search bar (Ctrl+F) is shown.
     pub search_open: bool,
-    widths: Vec<f32>,
+    /// Where the list is scrolled to, and how much of it shows.
+    scroll: egui::Vec2,
+    view: f32,
+    /// A row to bring into view (chosen with the arrow keys).
+    reveal: Option<usize>,
     pub show_categories: bool,
     dragging_out: bool,
 }
@@ -57,19 +93,22 @@ impl Default for MainState {
         MainState {
             selected: Vec::new(),
             anchor: None,
+            cursor: None,
             filter: Filter::All,
             sort: (Col::Date, false),
             search: String::new(),
             search_open: false,
-            widths: COLS.iter().map(|c| c.2).collect(),
+            scroll: egui::Vec2::ZERO,
+            view: 0.0,
+            reveal: None,
             show_categories: true,
             dragging_out: false,
         }
     }
 }
 
-const ROW: f32 = 22.0;
-const HEADER: f32 = 24.0;
+const ROW: f32 = 26.0;
+const HEADER: f32 = 26.0;
 
 fn shown_ids(app: &App) -> Vec<u64> {
     let st = &app.main;
@@ -144,7 +183,7 @@ fn selected_items(app: &App) -> Vec<Item> {
 }
 
 fn keys(app: &mut App, ctx: &egui::Context) {
-    if ctx.wants_keyboard_input() {
+    if ctx.wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
         return;
     }
     use egui::{Key, Modifiers};
@@ -160,6 +199,36 @@ fn keys(app: &mut App, ctx: &egui::Context) {
     }
     if pressed(Modifiers::COMMAND, Key::A) {
         app.main.selected = shown_ids(app);
+    }
+    // The arrows walk the list, with Shift they take the rows on the way too.
+    let (step, shift) = ctx.input(|i| {
+        let page = (app.main.view / ROW).floor().max(2.0) as i64 - 1;
+        let step = [(Key::ArrowUp, -1), (Key::ArrowDown, 1), (Key::PageUp, -page), (Key::PageDown, page), (Key::Home, i64::MIN / 2), (Key::End, i64::MAX / 2)]
+            .into_iter()
+            .find(|(k, _)| i.key_pressed(*k))
+            .map(|(_, n)| n);
+        (step, i.modifiers.shift)
+    });
+    if let Some(step) = step {
+        let ids = shown_ids(app);
+        let at = |id: &u64| ids.iter().position(|x| x == id);
+        if !ids.is_empty() {
+            let last = ids.len() as i64 - 1;
+            let to = match app.main.cursor.as_ref().and_then(at).filter(|_| !app.main.selected.is_empty()) {
+                Some(c) => (c as i64 + step).clamp(0, last) as usize,
+                None if step < 0 => last as usize,
+                None => 0,
+            };
+            if shift {
+                let a = app.main.anchor.as_ref().and_then(at).unwrap_or(to);
+                app.main.selected = ids[a.min(to)..=a.max(to)].to_vec();
+            } else {
+                app.main.selected = vec![ids[to]];
+                app.main.anchor = Some(ids[to]);
+            }
+            app.main.cursor = Some(ids[to]);
+            app.main.reveal = Some(to);
+        }
     }
     if pressed(Modifiers::NONE, Key::Delete) {
         ask_delete(app);
@@ -188,20 +257,20 @@ fn search_bar(app: &mut App, ctx: &egui::Context) {
         return;
     }
     egui::TopBottomPanel::top("search")
-        .exact_height(32.0)
+        .exact_height(34.0)
         .frame(egui::Frame::NONE.fill(winui::BG()).stroke(Stroke::new(1.0_f32, winui::pal().border_soft)))
         .show(ctx, |ui| {
             let o = ui.max_rect().min;
             let w = ui.max_rect().width();
             let p = ui.painter().clone();
-            winui::text(&p, o.x + 10.0, o.y + 20.0, "Search", winui::TEXT());
-            let rc = winui::r(o, 62.0, 4.0, (w - 160.0).clamp(120.0, 420.0), 24.0);
+            winui::text(&p, o.x + 10.0, o.y + 21.0, "Search", winui::TEXT());
+            let rc = winui::r(o, 62.0, 5.0, (w - 160.0).clamp(120.0, 420.0), 24.0);
             let mut s = std::mem::take(&mut app.main.search);
             let resp = winui::text_field(ui, rc, &mut s, "search", true);
             if s.is_empty() && !resp.has_focus() {
-                p.text(pos2(rc.min.x + 6.0, rc.center().y), Align2::LEFT_CENTER, "Name or address (Ctrl+F)", winui::font(), winui::pal().placeholder);
+                p.text(pos2(rc.min.x + 8.0, rc.center().y), Align2::LEFT_CENTER, "Name or address", winui::font(), winui::pal().placeholder);
             }
-            let close = winui::button(ui, winui::r(o, rc.max.x - o.x + 8.0, 4.0, 70.0, 24.0), "Close", ButtonKind::Normal, false, None);
+            let close = winui::button(ui, winui::r(o, rc.max.x - o.x + 8.0, 5.0, 70.0, 24.0), "Close", ButtonKind::Normal, false, None);
             let escape = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
             if close.clicked() || escape {
                 s.clear();
@@ -316,6 +385,10 @@ fn menu(app: &mut App, ctx: &egui::Context) {
                     }
                     let _ = done;
                     ui.separator();
+                    if ui.add(egui::Button::new("Find in the list").shortcut_text("Ctrl+F")).clicked() {
+                        app.main.search_open = true;
+                        ui.ctx().memory_mut(|m| m.request_focus(egui::Id::new(("field", "search"))));
+                    }
                     if ui.button("Browser integration...").clicked() {
                         app.browser_help = Some(super::browser::BrowserHelp::default());
                     }
@@ -382,16 +455,8 @@ fn toolbar(app: &mut App, ctx: &egui::Context) {
                 let rc = Rect::from_min_size(pos2(x, y), vec2(w, 60.0));
                 x += w + 2.0;
                 let resp = ui.interact(rc, ui.id().with(("tb", label)), if enabled { Sense::click() } else { Sense::hover() });
-                let p = ui.painter();
-                if enabled && resp.hovered() {
-                    let fill = if resp.is_pointer_button_down_on() { winui::pal().hover_strong } else { winui::pal().hover };
-                    p.rect_filled(rc, CornerRadius::same(4), fill);
-                    p.rect_stroke(rc, CornerRadius::same(4), Stroke::new(1.0_f32, winui::pal().hover_strong), StrokeKind::Inside);
-                }
-                let img = Rect::from_center_size(pos2(rc.center().x, rc.min.y + 20.0), vec2(30.0, 30.0));
-                icon.image(enabled).paint_at(ui, img);
                 let ink = if enabled { winui::TEXT() } else { winui::pal().disabled };
-                ui.painter().text(pos2(rc.center().x, rc.max.y - 8.0), Align2::CENTER_BOTTOM, label, winui::font(), ink);
+                tool(ui, &resp, rc, icon, label, enabled, None, ink);
                 let resp = resp.on_hover_text(tip);
                 enabled && resp.clicked()
             };
@@ -417,7 +482,7 @@ fn toolbar(app: &mut App, ctx: &egui::Context) {
             if btn(ui, Icon::Delete, "Delete", !sel.is_empty(), "Delete the selected downloads (Del)") {
                 ask_delete(app);
             }
-            if btn(ui, Icon::DeleteCompleted, "Delete Co...", app.list.items.iter().any(|i| i.status == Status::Complete), "Remove finished downloads from the list (the files stay)") {
+            if btn(ui, Icon::DeleteCompleted, "Clear done", app.list.items.iter().any(|i| i.status == Status::Complete), "Remove finished downloads from the list (the files stay)") {
                 let ids: Vec<u64> = app.list.items.iter().filter(|i| i.status == Status::Complete).map(|i| i.id).collect();
                 app.delete(&ids, false);
             }
@@ -456,27 +521,9 @@ fn toolbar(app: &mut App, ctx: &egui::Context) {
             if right - w > x + 4.0 {
                 let rc = Rect::from_min_size(pos2(right - w, y), vec2(w, 60.0));
                 let resp = ui.interact(rc, ui.id().with("tb-updates"), Sense::click());
-                let p = ui.painter();
                 let pal = winui::pal();
-                if ready {
-                    let face = if resp.is_pointer_button_down_on() { pal.accent_down } else if resp.hovered() { pal.accent_hot } else { pal.accent };
-                    p.rect_filled(rc, CornerRadius::same(4), face);
-                } else if resp.hovered() {
-                    let fill = if resp.is_pointer_button_down_on() { pal.hover_strong } else { pal.hover };
-                    p.rect_filled(rc, CornerRadius::same(4), fill);
-                    p.rect_stroke(rc, CornerRadius::same(4), Stroke::new(1.0_f32, pal.hover_strong), StrokeKind::Inside);
-                }
-                let img = Rect::from_center_size(pos2(rc.center().x, rc.min.y + 20.0), vec2(30.0, 30.0));
-                Icon::Update.image(true).paint_at(ui, img);
-                if ready {
-                    // A dot on the icon, as an unread badge.
-                    let t = ui.input(|i| i.time);
-                    let r = 4.0 + 1.0 * ((t * 3.0).sin() as f32 + 1.0) / 2.0;
-                    p.circle_filled(img.right_top() + vec2(-2.0, 3.0), r, pal.error);
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
-                }
-                let ink = if ready { pal.on_accent } else { winui::TEXT() };
-                p.text(pos2(rc.center().x, rc.max.y - 8.0), Align2::CENTER_BOTTOM, &label, winui::font(), ink);
+                let face = ready.then_some(pal.accent);
+                tool(ui, &resp, rc, Icon::Update, &label, true, face, if ready { pal.on_accent } else { winui::TEXT() });
                 if resp.on_hover_text(tip).clicked() {
                     if !ready && !matches!(state, crate::update::State::Checking | crate::update::State::Downloading(_) | crate::update::State::Installing) {
                         app.update.check(true);
@@ -485,6 +532,32 @@ fn toolbar(app: &mut App, ctx: &egui::Context) {
                 }
             }
         });
+}
+
+/// One of the toolbar's big buttons, at `rc`: `face` is its own colour (Update, when there is one).
+#[allow(clippy::too_many_arguments)]
+fn tool(ui: &mut Ui, resp: &egui::Response, rc: Rect, icon: Icon, label: &str, enabled: bool, face: Option<Color32>, ink: Color32) {
+    let pal = winui::pal();
+    let down = enabled && resp.is_pointer_button_down_on();
+    let hot = motion::hover(ui.ctx(), resp.id, enabled && resp.hovered());
+    let size = motion::press(ui.ctx(), resp.id, down);
+    let fill = match face {
+        Some(_) if down => pal.accent_down,
+        Some(f) => motion::mix(f, pal.accent_hot, hot),
+        None if down => pal.hover_strong,
+        None => pal.hover.gamma_multiply(hot),
+    };
+    motion::scaled(ui, rc.center(), size, |ui| {
+        ui.painter().rect_filled(rc, winui::PANEL, fill);
+        let at = Rect::from_center_size(pos2(rc.center().x, rc.min.y + 21.0), vec2(28.0, 28.0));
+        match face {
+            // On the accent colour the icon's own gradient doesn't read.
+            Some(_) => icon.plain(crate::ui::theme::target().on_accent).paint_at(ui, at),
+            None => icon.image(enabled).paint_at(ui, at),
+        }
+        ui.painter().text(pos2(rc.center().x, rc.max.y - 8.0), Align2::CENTER_BOTTOM, label, winui::font(), ink);
+    });
+    winui::focus_ring(ui, resp, rc.shrink(2.0), winui::PANEL);
 }
 
 fn status_bar(app: &mut App, ctx: &egui::Context) {
@@ -497,15 +570,15 @@ fn status_bar(app: &mut App, ctx: &egui::Context) {
                 let running = app.jobs.len();
                 let waiting = app.list.items.iter().filter(|i| i.status == Status::Queued).count();
                 let speed: f64 = app.jobs.values().map(|j| j.snapshot().speed).sum();
-                let mut s = format!("{total} downloads");
+                let mut s = util::count(total, "download");
                 if running > 0 {
-                    s.push_str(&format!("   |   Downloading: {running}"));
+                    s.push_str(&format!("   ·   Downloading: {running}"));
                 }
                 if waiting > 0 {
-                    s.push_str(&format!("   |   Waiting: {waiting}"));
+                    s.push_str(&format!("   ·   Waiting: {waiting}"));
                 }
                 if speed > 0.0 {
-                    s.push_str(&format!("   |   {}", util::rate(speed)));
+                    s.push_str(&format!("   ·   {}", util::rate(speed)));
                 }
                 ui.label(s);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -546,20 +619,28 @@ fn categories(app: &mut App, ui: &mut Ui) {
     }
     rows.push((Filter::Unfinished, Icon::Unfinished, "Unfinished".into(), 0.0));
     rows.push((Filter::Finished, Icon::Finished, "Finished".into(), 0.0));
+    // No gaps between the rows: the pointer is always on one.
+    ui.spacing_mut().item_spacing.y = 0.0;
     let width = ui.available_width();
     for (f, icon, name, indent) in rows {
         let n = counts(f);
-        let (rc, resp) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click());
+        let (rc, resp) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
         let on = app.main.filter == f;
         let p = ui.painter();
         if on {
-            p.rect_filled(rc.shrink2(vec2(4.0, 1.0)), CornerRadius::same(4), winui::pal().select);
+            p.rect_filled(rc.shrink2(vec2(4.0, 1.0)), winui::CONTROL, winui::pal().select);
         } else if resp.hovered() {
-            p.rect_filled(rc.shrink2(vec2(4.0, 1.0)), CornerRadius::same(4), winui::pal().hover);
+            p.rect_filled(rc.shrink2(vec2(4.0, 1.0)), winui::CONTROL, winui::pal().hover);
         }
         icon.image(true).paint_at(ui, Rect::from_min_size(pos2(rc.min.x + 10.0 + indent, rc.center().y - 8.0), vec2(16.0, 16.0)));
-        let label = if n > 0 { format!("{name} ({n})") } else { name };
-        ui.painter().text(pos2(rc.min.x + 32.0 + indent, rc.center().y), Align2::LEFT_CENTER, label, winui::font(), winui::TEXT());
+        winui::focus_ring(ui, &resp, rc.shrink2(vec2(6.0, 3.0)), winui::CONTROL);
+        let p = ui.painter();
+        let mut right = rc.max.x - 14.0;
+        if n > 0 {
+            right = p.text(pos2(right, rc.center().y), Align2::RIGHT_CENTER, util::integer(n as u64), winui::font(), winui::MUTED()).min.x - 6.0;
+        }
+        let x = rc.min.x + 34.0 + indent;
+        p.text(pos2(x, rc.center().y), Align2::LEFT_CENTER, winui::shorten(p, &name, right - x), winui::font(), winui::TEXT());
         if resp.clicked() {
             app.main.filter = f;
         }
@@ -621,69 +702,38 @@ fn table(app: &mut App, ui: &mut Ui) {
     let ids = shown_ids(app);
     let full = ui.max_rect();
     let now = ui.input(|i| i.time);
-    // Header.
-    let header = Rect::from_min_size(full.min, vec2(full.width(), HEADER));
-    {
-        let p = ui.painter();
-        winui::gradient_rect(p, header, winui::pal().header_top, winui::pal().header_bottom);
-        p.line_segment([header.left_bottom(), header.right_bottom()], Stroke::new(1.0_f32, winui::pal().border_soft));
-    }
-    let mut x = full.min.x;
-    let mut col_x = Vec::new();
-    for (i, (col, name, _)) in COLS.iter().enumerate() {
-        let w = app.main.widths[i];
-        col_x.push(x);
-        let rc = Rect::from_min_size(pos2(x, full.min.y), vec2(w, HEADER));
-        let resp = ui.interact(rc, ui.id().with(("hdr", i)), Sense::click());
-        if resp.hovered() {
-            ui.painter().rect_filled(rc, CornerRadius::ZERO, winui::pal().hover);
-        }
-        if resp.clicked() {
-            app.main.sort = if app.main.sort.0 == *col { (*col, !app.main.sort.1) } else { (*col, true) };
-        }
-        let p = ui.painter();
-        p.text(pos2(x + 8.0, rc.center().y), Align2::LEFT_CENTER, name, winui::font(), winui::TEXT());
-        if app.main.sort.0 == *col {
-            let ax = rc.center().x;
-            let (tip, base) = if app.main.sort.1 { (rc.min.y + 3.0, rc.min.y + 7.0) } else { (rc.min.y + 7.0, rc.min.y + 3.0) };
-            let st = Stroke::new(1.0_f32, winui::pal().check_edge);
-            p.line_segment([pos2(ax - 4.0, base), pos2(ax, tip)], st);
-            p.line_segment([pos2(ax, tip), pos2(ax + 4.0, base)], st);
-        }
-        p.line_segment([pos2(rc.max.x - 1.0, rc.min.y + 4.0), pos2(rc.max.x - 1.0, rc.max.y - 4.0)], Stroke::new(1.0_f32, winui::pal().border_soft));
-        // Resize by dragging the column's right edge.
-        let grip = Rect::from_min_max(pos2(rc.max.x - 4.0, rc.min.y), pos2(rc.max.x + 3.0, rc.max.y));
-        let g = ui.interact(grip, ui.id().with(("grip", i)), Sense::drag());
-        if g.hovered() || g.dragged() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-        }
-        if g.dragged() {
-            app.main.widths[i] = (app.main.widths[i] + g.drag_delta().x).clamp(40.0, 900.0);
-        }
-        x += w;
-    }
-
+    let widths = column_widths(&app.settings.column_widths, full.width());
     // Rows.
     let body = Rect::from_min_max(pos2(full.min.x, full.min.y + HEADER), full.max);
     // A click on the empty area clears the selection (under the rows, which take their own clicks).
-    let empty = ui.interact(body, ui.id().with("empty"), Sense::click());
+    let empty = ui.interact(body, ui.id().with("empty"), Sense::CLICK);
     if empty.clicked() && !ui.input(|i| i.modifiers.command) {
         app.main.selected.clear();
     }
     let mut any_busy = false;
     let mut context_target: Option<u64> = None;
+    if ids.is_empty() {
+        nothing(app, ui, body);
+    }
     ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
-        egui::ScrollArea::both().auto_shrink([false, false]).show_rows(ui, ROW, ids.len().max(1), |ui, range| {
-            if ids.is_empty() {
-                let rc = ui.max_rect();
-                ui.painter().text(pos2(rc.center().x, rc.min.y + 60.0), Align2::CENTER_CENTER, "No downloads yet. Click Add URL, or use the Download button on any video in your browser.", winui::font(), winui::MUTED());
-                return;
+        // No gaps between the rows: a click between two used to clear the selection.
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
+        if let Some(row) = app.main.reveal.take() {
+            let top = row as f32 * ROW;
+            let (from, view) = (app.main.scroll.y, app.main.view);
+            if top < from {
+                area = area.vertical_scroll_offset(top);
+            } else if top + ROW > from + view {
+                area = area.vertical_scroll_offset(top + ROW - view);
             }
-            let total_w: f32 = app.main.widths.iter().sum::<f32>().max(ui.available_width());
+        }
+        let out = area.show_rows(ui, ROW, ids.len(), |ui, range| {
+            let total_w: f32 = widths.iter().sum::<f32>().max(ui.available_width());
             for row in range {
                 let Some(id) = ids.get(row).copied() else { continue };
                 let Some(item) = app.list.get(id).cloned() else { continue };
-                let (rc, resp) = ui.allocate_exact_size(vec2(total_w, ROW), Sense::click_and_drag());
+                let (rc, resp) = ui.allocate_exact_size(vec2(total_w, ROW), Sense::CLICK | Sense::DRAG);
                 let selected = app.main.selected.contains(&id);
                 let p = ui.painter().clone();
                 if selected {
@@ -697,12 +747,13 @@ fn table(app: &mut App, ui: &mut Ui) {
                 any_busy |= busy;
                 let mut cx = rc.min.x;
                 for (i, (col, _, _)) in COLS.iter().enumerate() {
-                    let w = app.main.widths[i];
+                    let w = widths[i];
                     let cell = Rect::from_min_size(pos2(cx, rc.min.y), vec2(w, ROW));
                     let clip = p.with_clip_rect(cell.shrink2(vec2(2.0, 0.0)).intersect(body));
                     let text = |s: &str, color: Color32| {
-                        let shown = winui::shorten(&clip, s, w - 14.0);
-                        clip.text(pos2(cell.min.x + 8.0, cell.center().y), Align2::LEFT_CENTER, shown, winui::font(), color);
+                        let shown = winui::shorten(&clip, s, w - 16.0);
+                        let (at, side) = if right_aligned(*col) { (cell.max.x - 10.0, Align2::RIGHT_CENTER) } else { (cell.min.x + 8.0, Align2::LEFT_CENTER) };
+                        clip.text(pos2(at, cell.center().y), side, shown, winui::font(), color);
                     };
                     match col {
                         Col::Name => {
@@ -713,15 +764,16 @@ fn table(app: &mut App, ui: &mut Ui) {
                         Col::Size => text(&item.size.map(util::size).unwrap_or_default(), winui::TEXT()),
                         Col::Status => {
                             if item.status == Status::Downloading || (item.status == Status::Paused && fig.fraction.is_some_and(|f| f > 0.0)) {
-                                let bar = Rect::from_min_size(pos2(cell.min.x + 6.0, cell.center().y - 7.0), vec2(w - 12.0, 14.0));
+                                let bar = Rect::from_min_size(pos2(cell.min.x + 6.0, cell.center().y - 8.0), vec2(w - 12.0, 16.0));
                                 let frac = fig.fraction.filter(|f| *f >= 0.0).map(|f| f as f32);
-                                if item.status == Status::Downloading {
-                                    winui::progress_bar(&clip, bar, frac, now);
-                                } else {
-                                    paused_bar(&clip, bar, frac.unwrap_or(0.0));
+                                let fill = if item.status == Status::Downloading { winui::pal().bar_bottom } else { winui::pal().warn };
+                                match frac {
+                                    Some(f) => winui::bar(&clip, bar, 0.0, f, fill),
+                                    None => winui::progress_bar(&clip, bar, None, now),
                                 }
-                                let label_color = if item.status == Status::Downloading && frac.unwrap_or(0.0) > 0.45 { winui::pal().on_accent } else { winui::TEXT() };
-                                clip.text(bar.center(), Align2::CENTER_CENTER, winui::shorten(&clip, &fig.status, w - 16.0), winui::font(), label_color);
+                                let shown = winui::shorten(&clip, &fig.status, w - 20.0);
+                                // Size not known: its bar runs under the text, which keeps its ink.
+                                winui::bar_text(&clip, bar, frac.unwrap_or(0.0), fill, &shown);
                             } else {
                                 let c = match item.status {
                                     Status::Complete => winui::SUCCESS(),
@@ -747,6 +799,7 @@ fn table(app: &mut App, ui: &mut Ui) {
                 }
                 // Selection, as Explorer's.
                 if resp.clicked() || (resp.secondary_clicked() && !selected) {
+                    app.main.cursor = Some(id);
                     let m = ui.input(|i| i.modifiers);
                     if m.command {
                         if selected {
@@ -787,20 +840,107 @@ fn table(app: &mut App, ui: &mut Ui) {
                 resp.context_menu(|ui| row_menu(app, ui));
             }
         });
+        app.main.scroll = out.state.offset;
+        app.main.view = out.inner_rect.height();
     });
+    header(app, ui, Rect::from_min_size(full.min, vec2(full.width(), HEADER)), &widths);
     let _ = context_target;
     if any_busy {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
     }
 }
 
-fn paused_bar(p: &egui::Painter, rc: Rect, f: f32) {
-    let radius = CornerRadius::same(4);
-    p.rect_filled(rc, radius, winui::pal().track);
-    p.rect_stroke(rc, radius, Stroke::new(1.0_f32, winui::pal().border), StrokeKind::Inside);
-    if f > 0.0 {
-        let fill = Rect::from_min_size(rc.min + vec2(1.0, 1.0), vec2((rc.width() - 2.0) * f.min(1.0), rc.height() - 2.0));
-        winui::gradient_rect(p, fill, Color32::from_rgb(0xf2, 0xc0, 0x5a), Color32::from_rgb(0xd9, 0x96, 0x1c));
+/// The columns' names, over the rows (and scrolled sideways with them): a click sorts, a drag
+/// on an edge resizes, a double click on an edge gives the columns their own widths back.
+fn header(app: &mut App, ui: &mut Ui, at: Rect, widths: &[f32]) {
+    let p = ui.painter().with_clip_rect(at);
+    let pal = winui::pal();
+    p.rect_filled(at, CornerRadius::ZERO, pal.header_bottom);
+    p.line_segment([at.left_bottom(), at.right_bottom()], Stroke::new(1.0_f32, pal.border_soft));
+    let mut x = at.min.x - app.main.scroll.x;
+    for (i, (col, name, _)) in COLS.iter().enumerate() {
+        let w = widths[i];
+        let rc = Rect::from_min_size(pos2(x, at.min.y), vec2(w, HEADER));
+        x += w;
+        let seen = rc.intersect(at);
+        if !seen.is_positive() {
+            continue;
+        }
+        let resp = ui.interact(seen, ui.id().with(("hdr", i)), Sense::click());
+        let sorted = app.main.sort.0 == *col;
+        if resp.hovered() {
+            p.rect_filled(rc.shrink2(vec2(1.0, 2.0)), winui::CONTROL, if resp.is_pointer_button_down_on() { pal.hover_strong } else { pal.hover });
+        }
+        winui::focus_ring(ui, &resp, seen.shrink2(vec2(2.0, 3.0)), winui::CONTROL);
+        if resp.clicked() {
+            app.main.sort = if sorted { (*col, !app.main.sort.1) } else { (*col, true) };
+        }
+        let ink = if sorted { pal.text } else { pal.muted };
+        let room = w - 16.0 - if sorted { 14.0 } else { 0.0 };
+        let shown = winui::shorten(&p, name, room);
+        let mark = if right_aligned(*col) {
+            let t = p.text(pos2(rc.max.x - 10.0, rc.center().y), Align2::RIGHT_CENTER, shown, winui::font(), ink);
+            t.min.x - 9.0
+        } else {
+            let t = p.text(pos2(rc.min.x + 8.0, rc.center().y), Align2::LEFT_CENTER, shown, winui::font(), ink);
+            t.max.x + 9.0
+        };
+        if sorted {
+            // The arrow beside the name points the way the list runs.
+            let (y, d) = (rc.center().y, if app.main.sort.1 { -1.75 } else { 1.75 });
+            p.add(egui::Shape::line(vec![pos2(mark - 3.5, y - d), pos2(mark, y + d), pos2(mark + 3.5, y - d)], Stroke::new(1.4_f32, pal.arrow)));
+        }
+        p.line_segment([pos2(rc.max.x - 1.0, rc.min.y + 7.0), pos2(rc.max.x - 1.0, rc.max.y - 7.0)], Stroke::new(1.0_f32, pal.border_soft));
+        let grip = Rect::from_min_max(pos2(rc.max.x - 4.0, rc.min.y), pos2(rc.max.x + 3.0, rc.max.y)).intersect(at);
+        let g = ui.interact(grip, ui.id().with(("grip", i)), Sense::CLICK | Sense::DRAG);
+        if g.hovered() || g.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if g.dragged() {
+            let mut kept = widths.to_vec();
+            // The edge stays under the pointer.
+            if let Some(to) = g.interact_pointer_pos() {
+                kept[i] = (to.x - rc.min.x).clamp(40.0, 900.0);
+            }
+            app.settings.column_widths = kept;
+        }
+        if g.drag_stopped() {
+            app.changed();
+        }
+        if g.double_clicked() {
+            app.settings.column_widths.clear();
+            app.changed();
+        }
+    }
+}
+
+/// An empty list says why it is empty, and the way on.
+fn nothing(app: &mut App, ui: &mut Ui, rc: Rect) {
+    let q = app.main.search.trim().to_string();
+    let (icon, title, line, go) = if !q.is_empty() {
+        (Icon::All, format!("No matches for \"{}\"", q.chars().take(40).collect::<String>()), "Try another name or address.", "Clear search")
+    } else if app.list.items.is_empty() {
+        (Icon::AddUrl, "No downloads yet".to_string(), "Paste a link, or use the Download button on a video in your browser.", "Add URL")
+    } else {
+        let (icon, what) = match app.main.filter {
+            Filter::Type(Category::Other) => (Icon::General, "other files".to_string()),
+            Filter::Type(c) => (Icon::of_category(c), format!("{} downloads", c.name().to_lowercase())),
+            Filter::Unfinished => (Icon::Finished, "unfinished downloads".to_string()),
+            _ => (Icon::Unfinished, "finished downloads".to_string()),
+        };
+        (icon, format!("No {what}"), "Every other download is under All Downloads.", "Show all")
+    };
+    let c = pos2(rc.center().x, rc.min.y + (rc.height() * 0.36).max(70.0));
+    icon.image(true).paint_at(ui, Rect::from_center_size(c - vec2(0.0, 38.0), vec2(40.0, 40.0)));
+    let p = ui.painter().with_clip_rect(rc);
+    p.text(c, Align2::CENTER_CENTER, winui::shorten(&p, &title, rc.width() - 24.0), egui::FontId::new(14.0, egui::FontFamily::Name("bold".into())), winui::TEXT());
+    p.text(c + vec2(0.0, 22.0), Align2::CENTER_CENTER, winui::shorten(&p, line, rc.width() - 24.0), winui::font(), winui::MUTED());
+    if winui::button(ui, Rect::from_center_size(c + vec2(0.0, 56.0), vec2(120.0, 28.0)), go, ButtonKind::Normal, false, None).clicked() {
+        match go {
+            "Clear search" => app.main.search.clear(),
+            "Add URL" => app.open_add_url(),
+            _ => app.main.filter = Filter::All,
+        }
     }
 }
 
@@ -868,3 +1008,23 @@ fn row_menu(app: &mut App, ui: &mut Ui) {
 }
 
 pub fn unused(_: Pos2) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_name_takes_the_room_the_other_columns_leave() {
+        let w = column_widths(&[], 1200.0);
+        assert!((w.iter().sum::<f32>() - 1200.0).abs() < 0.01);
+        // The window as it opens, with the preview: everything fits, nothing to scroll.
+        let w = column_widths(&[], 747.0);
+        assert!((w.iter().sum::<f32>() - 747.0).abs() < 0.01 && w[0] >= NAME_LEAST, "{w:?}");
+        // A narrow list: the name stays readable and the rest is a scroll away.
+        assert_eq!(column_widths(&[], 500.0)[0], NAME_LEAST);
+        // Widths someone dragged are kept; a list from another version isn't.
+        let mine = vec![100.0, 10.0, 60.0, 70.0, 80.0, 90.0, 5000.0];
+        assert_eq!(column_widths(&mine, 1200.0), vec![100.0, 40.0, 60.0, 70.0, 80.0, 90.0, 900.0]);
+        assert_eq!(column_widths(&mine[..3], 1200.0), column_widths(&[], 1200.0));
+    }
+}
