@@ -12,6 +12,8 @@ pub mod frame;
 pub mod screenwin;
 pub mod editor;
 pub mod editorwin;
+pub mod timeline;
+pub mod player;
 
 /// A drop-down list for the recorders' and the editor's windows: the whole box opens its list
 /// (`winui::combo_light`), showing `shown`; the index in `items` chosen this frame.

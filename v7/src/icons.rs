@@ -31,6 +31,25 @@ pub enum Icon {
     General,
     Unfinished,
     Finished,
+    // The media editor's own (drawn in one colour).
+    ToolSelect,
+    ToolBlade,
+    Snap,
+    Magnetic,
+    Play,
+    Pause,
+    ToStart,
+    ToEnd,
+    FrameBack,
+    FrameForward,
+    Crop,
+    Undo,
+    Redo,
+    ZoomIn,
+    ZoomOut,
+    ZoomFit,
+    Trash,
+    Split,
 }
 
 impl Icon {
@@ -110,6 +129,24 @@ impl Icon {
             Icon::General => r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>"#,
             Icon::Unfinished => r#"<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>"#,
             Icon::Finished => r#"<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>"#,
+            Icon::ToolSelect => r#"<path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/>"#,
+            Icon::ToolBlade => r#"<circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/>"#,
+            Icon::Snap => r#"<path d="m6 15-4-4 6.75-6.77a7.79 7.79 0 0 1 11 11L13 22l-4-4 6.39-6.36a2.14 2.14 0 0 0-3-3L6 15"/><path d="m5 8 4 4"/><path d="m12 15 4 4"/>"#,
+            Icon::Magnetic => r#"<path d="M2 12h6"/><path d="M22 12h-6"/><path d="M12 2v2"/><path d="M12 8v2"/><path d="M12 14v2"/><path d="M12 20v2"/><path d="m19 9-3 3 3 3"/><path d="m5 15 3-3-3-3"/>"#,
+            Icon::Play => r#"<path d="M6 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L7.5 3.64A1 1 0 0 0 6 4.5z"/>"#,
+            Icon::Pause => r#"<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>"#,
+            Icon::ToStart => r#"<path d="M18 19 9 12l9-7z"/><path d="M5 19V5"/>"#,
+            Icon::ToEnd => r#"<path d="m6 5 9 7-9 7z"/><path d="M19 5v14"/>"#,
+            Icon::FrameBack => r#"<path d="m15 18-6-6 6-6"/>"#,
+            Icon::FrameForward => r#"<path d="m9 18 6-6-6-6"/>"#,
+            Icon::Crop => r#"<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>"#,
+            Icon::Undo => r#"<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/>"#,
+            Icon::Redo => r#"<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/>"#,
+            Icon::ZoomIn => r#"<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/><path d="M11 8v6"/><path d="M8 11h6"/>"#,
+            Icon::ZoomOut => r#"<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/><path d="M8 11h6"/>"#,
+            Icon::ZoomFit => r#"<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/>"#,
+            Icon::Trash => r#"<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>"#,
+            Icon::Split => r#"<path d="M8 19H5c-1 0-2-1-2-2V7c0-1 1-2 2-2h3"/><path d="M16 5h3c1 0 2 1 2 2v10c0 1-1 2-2 2h-3"/><path d="M12 4v16"/>"#,
         }
     }
 
@@ -137,6 +174,7 @@ impl Icon {
             Icon::General => ("#7a8794", "#56616c"),
             Icon::Unfinished => ("#e0a020", "#d0602a"),
             Icon::Finished => ("#3fa864", "#2f7fcf"),
+            _ => ("#7a8794", "#56616c"),
         }
     }
 

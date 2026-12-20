@@ -324,6 +324,43 @@ pub fn video_filters(info: &MediaInfo, e: &Edit, preview: Option<(u32, u32)>) ->
     Ok(f)
 }
 
+/// The preview's picture at an exact size that fits `fit`, and that size. `raw` is the source as
+/// it is (only the colour changed), for drawing the crop box on.
+pub fn preview_filters(info: &MediaInfo, e: &Edit, fit: (u32, u32), raw: bool) -> Result<(Vec<String>, (u32, u32)), String> {
+    let mut f = Vec::new();
+    let (w, h) = if raw {
+        (info.width, info.height)
+    } else {
+        let crop = compute_crop(info, &e.crop_preset, e.custom_crop)?;
+        if let Some(c) = crop {
+            f.push(format!("crop={}:{}:{}:{}", c.w, c.h, c.x, c.y));
+        }
+        if e.flip_h {
+            f.push("hflip".into());
+        }
+        if e.flip_v {
+            f.push("vflip".into());
+        }
+        f.extend(rotate_filters(&e.rotate));
+        output_dimensions(info, crop, &e.rotate, "Original")
+    };
+    if let Some(c) = color_filter(e.brightness, e.contrast, e.saturation) {
+        f.push(c);
+    }
+    if w == 0 || h == 0 {
+        return Err("The video's size could not be read.".into());
+    }
+    let scale = (fit.0 as f64 / w as f64).min(fit.1 as f64 / h as f64).min(1.0);
+    let size = (even((w as f64 * scale) as u32), even((h as f64 * scale) as u32));
+    f.push(format!("scale={}:{}", size.0, size.1));
+    Ok((f, size))
+}
+
+/// A frame rate for ffmpeg's `fps=`, as short as it goes.
+pub fn format_fps(v: f64) -> String {
+    fmt_g(v)
+}
+
 /// A number as Python's `{:g}` writes it (no trailing zeros).
 fn fmt_g(v: f64) -> String {
     let s = format!("{v:.6}");
@@ -662,6 +699,21 @@ mod tests {
             color_filter(50.0, -100.0, 20.0).unwrap(),
             "eq=brightness=0.150:contrast=0.300:saturation=1.200"
         );
+    }
+
+    #[test]
+    fn the_preview_fits_its_box_exactly() {
+        let mut e = Edit::new(&hd());
+        let (f, size) = preview_filters(&hd(), &e, (640, 640), false).unwrap();
+        assert_eq!(size, (640, 360));
+        assert_eq!(f.last().unwrap(), "scale=640:360");
+        e.rotate = "90°".into();
+        e.custom_crop = Some(Crop { x: 0, y: 0, w: 1080, h: 1080 });
+        e.crop_preset = "Custom".into();
+        assert_eq!(preview_filters(&hd(), &e, (500, 300), false).unwrap().1, (300, 300));
+        // The crop box is drawn on the whole picture, not cropped or turned.
+        let (f, size) = preview_filters(&hd(), &e, (960, 960), true).unwrap();
+        assert_eq!((f.len(), size), (1, (960, 540)));
     }
 
     #[test]
