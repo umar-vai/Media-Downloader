@@ -47,7 +47,11 @@ impl Ask {
 
     pub fn quit(running: usize) -> Self {
         let text = if running > 0 {
-            format!("{running} downloads are running. They stop now and resume when you start the app again.\nExit Media Downloader?")
+            format!(
+                "{} running. {} now and can be resumed when you start the app again.\nExit Media Downloader?",
+                if running == 1 { "1 download is".to_string() } else { format!("{running} downloads are") },
+                if running == 1 { "It stops" } else { "They stop" }
+            )
         } else {
             "Exit Media Downloader?".into()
         };
@@ -76,7 +80,7 @@ impl Ask {
             let mut chosen = None;
             for (i, b) in buttons.iter().enumerate() {
                 let kind = if i == 0 { ButtonKind::Default } else { ButtonKind::Normal };
-                if winui::button(ui, r(o, x, h - 40.0, bw, 26.0), b, kind, false, None).clicked() {
+                if winui::button(ui, r(o, x, h - 40.0, bw, 28.0), b, kind, false, None).clicked() {
                     chosen = Some(i);
                 }
                 x += bw + 8.0;

@@ -30,16 +30,16 @@ impl Properties {
                 ("Added", util::date(item.added)),
             ];
             let mut y = 20.0;
-            winui::text(&p, o.x + 14.0, o.y + y + 4.0, "File name", winui::TEXT());
+            winui::text(&p, o.x + 14.0, o.y + y + 4.0, "File name", winui::MUTED());
             winui::text_field(ui, r(o, 100.0, y - 8.0, W - 114.0, 24.0), &mut self.name, "prop-name", true);
             y += 32.0;
             for (label, value) in rows {
-                winui::text(&p, o.x + 14.0, o.y + y + 4.0, label, winui::TEXT());
+                winui::text(&p, o.x + 14.0, o.y + y + 4.0, label, winui::MUTED());
                 winui::readonly_field(ui, r(o, 100.0, y - 8.0, W - 114.0, 22.0), &value, ("prop", label));
                 y += 28.0;
             }
-            let ok = winui::button(ui, r(o, W - 196.0, H - 38.0, 88.0, 26.0), "OK", ButtonKind::Default, false, None);
-            let cancel = winui::button(ui, r(o, W - 100.0, H - 38.0, 88.0, 26.0), "Cancel", ButtonKind::Normal, false, None);
+            let ok = winui::button(ui, r(o, W - 196.0, H - 38.0, 88.0, 28.0), "OK", ButtonKind::Default, false, None);
+            let cancel = winui::button(ui, r(o, W - 100.0, H - 38.0, 88.0, 28.0), "Cancel", ButtonKind::Normal, false, None);
             if cancel.clicked() || winui::escape_pressed(ui) {
                 return Outcome::Closed;
             }

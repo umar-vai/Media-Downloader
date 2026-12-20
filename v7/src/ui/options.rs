@@ -22,7 +22,7 @@ impl Options {
 
     pub fn show(&mut self, ctx: &egui::Context) -> Outcome<Box<Settings>> {
         dialogs::window(ctx, "options", "Options", [W, H], false, winui::BG(), |ui, o| {
-            winui::tabs(ui, o, 10.0, &TABS, &mut self.tab);
+            winui::tabs(ui, o, 6.0, &TABS, &mut self.tab);
             let page = r(o, 10.0, 34.0, W - 20.0, H - 84.0);
             let p = ui.painter().clone();
             winui::tab_page(&p, page);
@@ -49,13 +49,12 @@ impl Options {
                         s.theme = THEMES[i].to_string();
                         crate::ui::theme::set(ui.ctx(), &s.theme);
                     }
-                    winui::text(&p, o.x + x + 292.0, o.y + y + 4.0, "Light, Dark, Monochrome, Neon, Inverse...", winui::MUTED());
                     y += 30.0;
                     let swatch = crate::ui::theme::palette_of(&s.theme);
                     for (n, col) in [swatch.bg, swatch.list, swatch.accent, swatch.select, swatch.text, swatch.bar_top].into_iter().enumerate() {
                         let rc = r(o, x + 110.0 + n as f32 * 30.0, y - 6.0, 24.0, 16.0);
-                        p.rect_filled(rc, egui::CornerRadius::same(3), col);
-                        p.rect_stroke(rc, egui::CornerRadius::same(3), egui::Stroke::new(1.0_f32, winui::pal().border), egui::StrokeKind::Inside);
+                        p.rect_filled(rc, winui::SMALL, col);
+                        p.rect_stroke(rc, winui::SMALL, egui::Stroke::new(1.0_f32, winui::pal().border), egui::StrokeKind::Inside);
                     }
                 }
                 1 => {
@@ -77,7 +76,7 @@ impl Options {
                     y += 26.0;
                     winui::checkbox(ui, o + egui::vec2(x, y), &mut s.show_complete, "Show \"Download complete\" when a download finishes", true);
                     if s.complete_snoozed_until > crate::util::now() {
-                        if winui::link(ui, o.x + x + 380.0, o.y + y + 11.0, "Snoozed: show again now") {
+                        if winui::link(ui, o.x + x + 380.0, o.y + y + 8.0, "Snoozed: show again now") {
                             s.complete_snoozed_until = 0;
                         }
                     }
@@ -112,7 +111,7 @@ impl Options {
                     y += 8.0;
                     let n = s.capture_dirs.len();
                     if n > 0 {
-                        winui::text(&p, o.x + x, o.y + y, &format!("{n} folders remembered from \"Download file info\""), winui::TEXT());
+                        winui::text(&p, o.x + x, o.y + y, &format!("{} remembered from \"Download file info\"", crate::util::count(n, "folder")), winui::TEXT());
                         if winui::button(ui, r(o, W - x - 110.0, y - 14.0, 110.0, 24.0), "Forget them", ButtonKind::Normal, false, None).clicked() {
                             s.capture_dirs.clear();
                         }
@@ -120,10 +119,10 @@ impl Options {
                 }
                 3 => {
                     winui::text(&p, o.x + x, o.y + y + 4.0, "Download videos as", winui::TEXT());
-                    if winui::radio(ui, o + egui::vec2(x + 140.0, y - 6.0), s.default_mode == "Video", "Video", true) {
+                    if winui::radio(ui, o + egui::vec2(x + 140.0, y - 3.5), s.default_mode == "Video", "Video", true) {
                         s.default_mode = "Video".into();
                     }
-                    if winui::radio(ui, o + egui::vec2(x + 210.0, y - 6.0), s.default_mode == "Audio", "Audio only", true) {
+                    if winui::radio(ui, o + egui::vec2(x + 210.0, y - 3.5), s.default_mode == "Audio", "Audio only", true) {
                         s.default_mode = "Audio".into();
                     }
                     y += 34.0;
@@ -163,8 +162,8 @@ impl Options {
                     winui::text(&p, o.x + x, o.y + y + 4.0, "To add the extension to Chrome, Edge or Brave: Browsers on the toolbar.", winui::TEXT());
                 }
             }
-            let ok = winui::button(ui, r(o, W - 196.0, H - 40.0, 88.0, 26.0), "OK", ButtonKind::Default, false, None);
-            let cancel = winui::button(ui, r(o, W - 100.0, H - 40.0, 88.0, 26.0), "Cancel", ButtonKind::Normal, false, None);
+            let ok = winui::button(ui, r(o, W - 196.0, H - 40.0, 88.0, 28.0), "OK", ButtonKind::Default, false, None);
+            let cancel = winui::button(ui, r(o, W - 100.0, H - 40.0, 88.0, 28.0), "Cancel", ButtonKind::Normal, false, None);
             if cancel.clicked() || winui::escape_pressed(ui) {
                 return Outcome::Closed;
             }

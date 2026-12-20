@@ -55,24 +55,24 @@ impl Batch {
             winui::text(&p, o.x + 14.0, o.y + 24.0, "Paste links, one per line (or any text with links in it):", winui::TEXT());
             winui::text_area(ui, r(o, 14.0, 34.0, W - 28.0, 250.0), &mut self.text, "batch-text");
             let n = links_in(&self.text).len();
-            winui::text(&p, o.x + 14.0, o.y + 304.0, &format!("{n} links"), winui::MUTED());
-            if winui::radio(ui, o + egui::vec2(100.0, 292.0), self.mode == "Video", "Video", true) {
+            winui::text(&p, o.x + 14.0, o.y + 304.0, &crate::util::count(n, "link"), winui::MUTED());
+            if winui::radio(ui, o + egui::vec2(100.0, 295.5), self.mode == "Video", "Video", true) {
                 self.mode = "Video".into();
             }
-            if winui::radio(ui, o + egui::vec2(170.0, 292.0), self.mode == "Audio", "Audio only", true) {
+            if winui::radio(ui, o + egui::vec2(170.0, 295.5), self.mode == "Audio", "Audio only", true) {
                 self.mode = "Audio".into();
             }
             let at = QUALITIES.iter().position(|q| *q == self.quality).unwrap_or(0);
-            winui::text(&p, o.x + 300.0, o.y + 304.0, "Quality", winui::TEXT());
+            winui::text(&p, o.x + 300.0, o.y + 304.0, "Quality", winui::label_color(self.mode == "Video"));
             if let Some(i) = winui::combo_light(ui, r(o, 350.0, 290.0, 130.0, 24.0), &QUALITIES, at, self.mode == "Video", "batch-q") {
                 self.quality = QUALITIES[i].to_string();
             }
             if !self.status.is_empty() {
                 winui::text(&p, o.x + 14.0, o.y + H - 50.0, &self.status, winui::ERROR());
             }
-            let start = winui::button(ui, r(o, W - 330.0, H - 40.0, 110.0, 26.0), "Download all", ButtonKind::Accent, false, None);
-            let later = winui::button(ui, r(o, W - 212.0, H - 40.0, 110.0, 26.0), "Add, start later", ButtonKind::Normal, false, None);
-            let cancel = winui::button(ui, r(o, W - 94.0, H - 40.0, 80.0, 26.0), "Cancel", ButtonKind::Normal, false, None);
+            let start = winui::button(ui, r(o, W - 330.0, H - 40.0, 110.0, 28.0), "Download all", ButtonKind::Accent, false, None);
+            let later = winui::button(ui, r(o, W - 212.0, H - 40.0, 110.0, 28.0), "Add, start later", ButtonKind::Normal, false, None);
+            let cancel = winui::button(ui, r(o, W - 94.0, H - 40.0, 80.0, 28.0), "Cancel", ButtonKind::Normal, false, None);
             if cancel.clicked() || winui::escape_pressed(ui) {
                 return Outcome::Closed;
             }

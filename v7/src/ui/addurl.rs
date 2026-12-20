@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use egui::{CornerRadius, Rect, Stroke, StrokeKind, vec2};
+use egui::{Rect, Stroke, StrokeKind, vec2};
 
 use crate::dialogs::{self, Outcome};
 use crate::model::{Item, Kind};
@@ -173,7 +173,7 @@ impl AddUrl {
         }
         dialogs::window(ctx, "add-url", "Add a download", [W, H], false, winui::BG(), |ui, o| {
             let p = ui.painter().clone();
-            winui::text(&p, o.x + 14.0, o.y + 26.0, "Address", winui::TEXT());
+            winui::text(&p, o.x + 14.0, o.y + 26.0, "Address", winui::MUTED());
             let before = self.url.clone();
             let field = winui::text_field(ui, r(o, 76.0, 12.0, W - 76.0 - 110.0, 26.0), &mut self.url, "add-url-field", true);
             if !self.focused {
@@ -197,10 +197,10 @@ impl AddUrl {
 
             // What the link is.
             let card = r(o, 14.0, 50.0, W - 28.0, 120.0);
-            p.rect_filled(card, CornerRadius::same(6), winui::FIELD());
-            p.rect_stroke(card, CornerRadius::same(6), Stroke::new(1.0_f32, winui::pal().border_soft), StrokeKind::Inside);
+            p.rect_filled(card, winui::PANEL, winui::FIELD());
+            p.rect_stroke(card, winui::PANEL, Stroke::new(1.0_f32, winui::pal().border_soft), StrokeKind::Inside);
             let pic = Rect::from_min_size(card.min + vec2(10.0, 10.0), vec2(178.0, 100.0));
-            p.rect_filled(pic, CornerRadius::same(4), winui::pal().picture);
+            p.rect_filled(pic, winui::CONTROL, winui::pal().picture);
             let tx = pic.max.x + 14.0;
             let right = card.max.x - 10.0;
             match (&found, reading, &failed) {
@@ -209,7 +209,8 @@ impl AddUrl {
                         Some(tex) => {
                             let size = tex.size_vec2();
                             let s = (pic.width() / size.x).min(pic.height() / size.y);
-                            egui::Image::new((tex.id(), size)).corner_radius(4).paint_at(ui, Rect::from_center_size(pic.center(), size * s));
+                            let k = crate::motion::appear(ui.ctx(), egui::Id::new(("pic-in", tex.id())), crate::motion::APPEAR);
+                            egui::Image::new((tex.id(), size)).corner_radius(4).tint(egui::Color32::WHITE.gamma_multiply(k)).paint_at(ui, Rect::from_center_size(pic.center(), size * s));
                         }
                         None => {
                             let icon = if f.file { crate::icons::Icon::of_category(util::Category::of(&f.title)) } else { crate::icons::Icon::Video };
@@ -243,11 +244,13 @@ impl AddUrl {
                     ui.ctx().request_repaint_after(Duration::from_millis(120));
                 }
                 (None, false, Some(e)) => {
+                    crate::icons::Icon::Video.image(false).paint_at(ui, Rect::from_center_size(pic.center(), vec2(40.0, 40.0)));
                     winui::text(&p, tx, card.min.y + 40.0, "Couldn't read this link", winui::ERROR());
                     winui::fit(ui, &p, tx, card.min.y + 60.0, e, winui::MUTED(), right, "au-err");
                     winui::text(&p, tx, card.min.y + 84.0, "Download still tries it.", winui::MUTED());
                 }
                 _ => {
+                    crate::icons::Icon::Video.image(false).paint_at(ui, Rect::from_center_size(pic.center(), vec2(40.0, 40.0)));
                     winui::text(&p, tx, card.min.y + 40.0, "Paste a link: it is read at once.", winui::MUTED());
                     winui::fit(ui, &p, tx, card.min.y + 60.0, "YouTube, Instagram, Facebook, TikTok, X... or any file link.", winui::MUTED(), right, "au-hint");
                 }
@@ -257,10 +260,10 @@ impl AddUrl {
             let file = found.as_ref().is_some_and(|f| f.file);
             let y = 196.0;
             winui::text(&p, o.x + 14.0, o.y + y + 4.0, "Download", winui::label_color(!file));
-            if winui::radio(ui, o + vec2(90.0, y - 6.0), self.mode == "Video", "Video", !file) {
+            if winui::radio(ui, o + vec2(90.0, y - 3.5), self.mode == "Video", "Video", !file) {
                 self.mode = "Video".into();
             }
-            if winui::radio(ui, o + vec2(160.0, y - 6.0), self.mode == "Audio", "Audio only", !file) {
+            if winui::radio(ui, o + vec2(160.0, y - 3.5), self.mode == "Audio", "Audio only", !file) {
                 self.mode = "Audio".into();
             }
             if self.mode == "Video" {

@@ -6,7 +6,8 @@ use crate::winui::{self, ButtonKind, r};
 
 #[derive(Default)]
 pub struct BrowserHelp {
-    copied: bool,
+    /// What was copied, and when: its button says so for two seconds.
+    copied: Option<(&'static str, std::time::Instant)>,
 }
 
 const W: f32 = 560.0;
@@ -55,18 +56,19 @@ impl BrowserHelp {
                 }
             };
             winui::text(&p, o.x + 16.0, o.y + y, &state, color);
-            let copy_label = if self.copied { "Copied" } else { "Copy chrome://extensions" };
-            if winui::button(ui, r(o, 16.0, H - 40.0, 190.0, 26.0), copy_label, ButtonKind::Normal, false, None).clicked() {
-                #[cfg(windows)]
-                crate::win::set_clipboard_text("chrome://extensions");
-                self.copied = true;
+            for (x, w, address) in [(16.0, 190.0, "chrome://extensions"), (214.0, 170.0, "edge://extensions")] {
+                let copied = self.copied.is_some_and(|(a, at)| a == address && at.elapsed().as_secs_f32() < 2.0);
+                let label = if copied { "Copied".to_string() } else { format!("Copy {address}") };
+                if copied {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+                }
+                if winui::button(ui, r(o, x, H - 40.0, w, 28.0), &label, ButtonKind::Normal, false, None).clicked() {
+                    #[cfg(windows)]
+                    crate::win::set_clipboard_text(address);
+                    self.copied = Some((address, std::time::Instant::now()));
+                }
             }
-            if winui::button(ui, r(o, 214.0, H - 40.0, 130.0, 26.0), "Edge: edge://...", ButtonKind::Normal, false, None).clicked() {
-                #[cfg(windows)]
-                crate::win::set_clipboard_text("edge://extensions");
-                self.copied = true;
-            }
-            let close = winui::button(ui, r(o, W - 100.0, H - 40.0, 88.0, 26.0), "Close", ButtonKind::Default, false, None);
+            let close = winui::button(ui, r(o, W - 100.0, H - 40.0, 88.0, 28.0), "Close", ButtonKind::Default, false, None);
             if close.clicked() || winui::escape_pressed(ui) {
                 return Outcome::Done(());
             }

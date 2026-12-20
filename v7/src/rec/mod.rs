@@ -38,3 +38,17 @@ pub fn dropdown(
         }
     }
 }
+
+/// Beside the time: red while recording, hollow while paused, none before. It doesn't blink: the
+/// time running beside it says enough.
+pub fn record_dot(p: &egui::Painter, at: egui::Pos2, recording: Option<bool>) {
+    match recording {
+        Some(true) => {
+            p.circle_filled(at, 4.5, crate::winui::ERROR());
+        }
+        Some(false) => {
+            p.circle_stroke(at, 4.0, egui::Stroke::new(1.5_f32, crate::winui::MUTED()));
+        }
+        None => {}
+    }
+}

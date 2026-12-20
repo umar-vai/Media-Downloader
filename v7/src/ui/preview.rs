@@ -10,10 +10,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 
-use egui::{Align2, Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::icons::Icon;
 use crate::model::{Item, Kind, Status};
+use crate::motion;
 use crate::util;
 use crate::winui;
 
@@ -139,7 +140,7 @@ fn one_item(ui: &mut Ui, x0: f32, x1: f32, rc: Rect, item: &Item, live_speed: Op
     let box_h = (w * 9.0 / 16.0).clamp(90.0, 240.0);
     let pic_rc = Rect::from_min_size(pos2(x0, rc.min.y + 12.0), vec2(w, box_h));
     let p = ui.painter().clone();
-    p.rect_filled(pic_rc, CornerRadius::same(6), winui::pal().picture);
+    p.rect_filled(pic_rc, winui::PANEL, winui::pal().picture);
     let shown = key.and_then(|k| picture(&ctx, k));
     match shown {
         Some((tex, icon)) => {
@@ -147,14 +148,16 @@ fn one_item(ui: &mut Ui, x0: f32, x1: f32, rc: Rect, item: &Item, live_speed: Op
             let room = if icon { pic_rc.shrink(box_h * 0.25) } else { pic_rc.shrink(2.0) };
             let scale = (room.width() / size.x).min(room.height() / size.y).min(if icon { 1.5 } else { 4.0 });
             let at = Rect::from_center_size(room.center(), size * scale);
-            egui::Image::new((tex.id(), size)).corner_radius(4).paint_at(ui, at);
+            // A picture just made fades in; one already seen is simply there.
+            let k = motion::appear(&ctx, egui::Id::new(("pic-in", tex.id())), motion::APPEAR);
+            egui::Image::new((tex.id(), size)).corner_radius(4).tint(Color32::WHITE.gamma_multiply(k)).paint_at(ui, at);
         }
         None => {
             let side = (box_h * 0.42).min(80.0);
             Icon::of_category(item.category()).image(true).paint_at(ui, Rect::from_center_size(pic_rc.center(), vec2(side, side)));
         }
     }
-    p.rect_stroke(pic_rc, CornerRadius::same(6), Stroke::new(1.0_f32, winui::pal().border_soft), StrokeKind::Inside);
+    p.rect_stroke(pic_rc, winui::PANEL, Stroke::new(1.0_f32, winui::pal().border_soft), StrokeKind::Inside);
     // A finished video or song: a click on the picture plays it.
     let resp = ui.interact(pic_rc, ui.id().with(("preview-pic", item.id)), if here { Sense::click() } else { Sense::hover() });
     if here && matches!(item.category(), util::Category::Video | util::Category::Music) {
@@ -162,9 +165,15 @@ fn one_item(ui: &mut Ui, x0: f32, x1: f32, rc: Rect, item: &Item, live_speed: Op
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         let c = pic_rc.center();
-        p.circle_filled(c, 20.0, Color32::from_black_alpha(if resp.hovered() { 160 } else { 110 }));
-        let tri = vec![pos2(c.x - 6.0, c.y - 10.0), pos2(c.x - 6.0, c.y + 10.0), pos2(c.x + 11.0, c.y)];
-        p.add(egui::Shape::convex_polygon(tri, Color32::WHITE, Stroke::NONE));
+        let hot = motion::hover(&ctx, resp.id, resp.hovered());
+        let size = motion::press(&ctx, resp.id, resp.is_pointer_button_down_on());
+        motion::scaled(ui, c, size, |ui| {
+            let p = ui.painter();
+            p.circle_filled(c, 20.0, Color32::from_black_alpha((120.0 + 50.0 * hot) as u8));
+            let tri = vec![pos2(c.x - 6.0, c.y - 10.0), pos2(c.x - 6.0, c.y + 10.0), pos2(c.x + 11.0, c.y)];
+            p.add(egui::Shape::convex_polygon(tri, Color32::WHITE, Stroke::NONE));
+        });
+        winui::focus_ring(ui, &resp, pic_rc, winui::PANEL);
         if resp.clicked() {
             #[cfg(windows)]
             crate::win::open(&path);
@@ -257,15 +266,15 @@ fn one_item(ui: &mut Ui, x0: f32, x1: f32, rc: Rect, item: &Item, live_speed: Op
     }
 
     // Buttons at the bottom.
-    let by = rc.max.y - 36.0;
+    let by = rc.max.y - 38.0;
     let bw = ((w - 8.0) / 2.0).min(120.0);
     if here {
-        if winui::button(ui, Rect::from_min_size(pos2(x0, by), vec2(bw, 26.0)), "Open", winui::ButtonKind::Default, false, None).clicked() {
+        if winui::button(ui, Rect::from_min_size(pos2(x0, by), vec2(bw, 28.0)), "Open", winui::ButtonKind::Default, false, None).clicked() {
             #[cfg(windows)]
             crate::win::open(&path);
         }
     }
-    if winui::button(ui, Rect::from_min_size(pos2(x0 + bw + 8.0, by), vec2(bw, 26.0)), "Open folder", winui::ButtonKind::Normal, false, None).clicked() {
+    if winui::button(ui, Rect::from_min_size(pos2(if here { x0 + bw + 8.0 } else { x0 }, by), vec2(bw, 28.0)), "Open folder", winui::ButtonKind::Normal, false, None).clicked() {
         #[cfg(windows)]
         crate::win::show_in_folder(&path);
     }

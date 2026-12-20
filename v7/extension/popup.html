@@ -1,25 +1,45 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>Media Downloader</title>
+<html lang="en"><head><meta charset="utf-8"><title>Media Downloader</title>
 <style>
- body{font:13px Segoe UI,system-ui,sans-serif;width:360px;margin:0;padding:14px;background:#0b1323;color:#f7faff}
- h1{font-size:15px;margin:0 0 10px}
- button{width:100%;padding:10px;border:0;border-radius:8px;background:#7657ff;color:#fff;font-size:13px;cursor:pointer}
- button.ghost{background:#14223a;margin-top:6px;font-size:12px}
- .group{font-size:10.5px;color:#8798b5;margin:12px 0 4px;letter-spacing:.06em;text-transform:uppercase;display:flex;justify-content:space-between;gap:8px}
- .group.now{color:#23d5ff}
- .group span:last-child{text-transform:none;letter-spacing:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- .item{display:flex;justify-content:space-between;gap:8px;width:100%;background:#14223a;margin-top:4px;text-align:left;font-size:12px;padding:8px 10px}
- .item:hover{background:#1f3156}
- .item small{color:#8798b5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
- .item[disabled]{opacity:.55;cursor:default}
- #msg{margin-top:10px;color:#8798b5;min-height:16px}
- h2{font-size:11px;color:#23d5ff;margin:14px 0 4px;letter-spacing:.06em}
- #empty{color:#8798b5}
+  :root{
+    color-scheme:light dark;
+    --bg:#f0f0f0;--field:#fff;--text:#1b1b1b;--muted:#636363;--line:#dcdcdc;--edge:#8a8a8a;
+    --accent:#0078d4;--accent-hot:#1779c3;--on-accent:#fff;--hover:#e5f1fb;--down:#cce4f7;--good:#0e720e;--bad:#bc291b;
+    --ease-out:cubic-bezier(.23,1,.32,1);
+  }
+  @media (prefers-color-scheme:dark){:root{
+    --bg:#202020;--field:#2b2b2b;--text:#f0f0f0;--muted:#b0b0b0;--line:#3d3d3d;--edge:#7a7a7a;
+    --accent:#2f70b9;--accent-hot:#4378b2;--on-accent:#fff;--hover:#333b44;--down:#19344f;--good:#6ccb5f;--bad:#ff99a4;
+  }}
+  *{box-sizing:border-box}
+  button{font:inherit;min-height:32px;padding:6px 14px;border:1px solid var(--line);border-radius:4px;background:var(--field);color:var(--text);
+    cursor:pointer;transition:transform 160ms var(--ease-out),background-color 120ms ease,border-color 120ms ease}
+  @media (hover:hover) and (pointer:fine){button:hover:not(:disabled){background:var(--hover);border-color:var(--accent)}}
+  button:active:not(:disabled){transform:scale(.97);background:var(--down)}
+  button.main{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
+  @media (hover:hover) and (pointer:fine){button.main:hover:not(:disabled){background:var(--accent-hot)}}
+  button:disabled{opacity:.6;cursor:default}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  @media (prefers-reduced-motion:reduce){button{transition:background-color 120ms ease,border-color 120ms ease}button:active:not(:disabled){transform:none}}
+  body{font:13px/1.4 "Segoe UI",system-ui,sans-serif;width:360px;margin:0;padding:14px;background:var(--bg);color:var(--text)}
+  h1{font-size:15px;font-weight:600;margin:0 0 10px}
+  h2{font-size:13px;font-weight:600;margin:16px 0 6px}
+  #page,#site{width:100%}
+  #site{margin-top:12px}
+  .group{display:flex;justify-content:space-between;gap:8px;margin:0 0 6px;font-size:12px;color:var(--muted)}
+  .group span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .item{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;margin-top:4px;padding:6px 10px;text-align:left;font-variant-numeric:tabular-nums}
+  .item span{white-space:nowrap}
+  .item small{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #msg{margin-top:10px;min-height:18px;color:var(--muted)}
+  #msg.good{color:var(--good)}
+  #msg.bad{color:var(--bad)}
+  #empty{color:var(--muted)}
 </style></head><body>
 <h1>Media Downloader</h1>
-<button id="page">Send this page</button>
-<h2>THIS TAB</h2>
-<div id="list"><span id="empty">Nothing captured yet - play the video, or switch server/Sub/Dub.</span></div>
-<button id="site" class="ghost">Never use on this site</button>
-<div id="msg"></div>
+<button id="page" class="main">Send this page</button>
+<h2>On this tab</h2>
+<div id="list"><span id="empty">Nothing found yet. Play the video, then open this again.</span></div>
+<button id="site">Never use on this site</button>
+<div id="msg" role="status"></div>
 <script src="popup.js"></script></body></html>

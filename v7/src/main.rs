@@ -11,6 +11,7 @@ mod i18n;
 mod icons;
 mod launch;
 mod model;
+mod motion;
 mod openpgp;
 mod paths;
 mod rec;

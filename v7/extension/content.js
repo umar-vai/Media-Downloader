@@ -211,32 +211,53 @@
 <style>
   :host{all:initial}
   *{box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif}
-  .btn{position:fixed;display:none;align-items:center;gap:6px;height:28px;padding:0 10px 0 8px;border:1px solid rgba(255,255,255,.25);
-    border-radius:8px;background:rgba(17,24,44,.92);color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;
-    box-shadow:0 4px 14px rgba(0,0,0,.45);backdrop-filter:blur(4px);white-space:nowrap;line-height:1;user-select:none}
-  .btn:hover{background:#7657ff;border-color:#7657ff}
+  .btn,.menu{
+    --field:#fff;--text:#1b1b1b;--muted:#636363;--line:#dcdcdc;--hover:#e5f1fb;--down:#cce4f7;
+    --accent:#0078d4;--accent-hot:#1779c3;--accent-down:#006cbe;--ease-out:cubic-bezier(.23,1,.32,1)}
+  @media (prefers-color-scheme:dark){.btn,.menu{
+    --field:#2b2b2b;--text:#f0f0f0;--muted:#b0b0b0;--line:#3d3d3d;--hover:#333b44;--down:#19344f;
+    --accent:#2f70b9;--accent-hot:#4378b2;--accent-down:#25598f}}
+  /* Over any picture: the accent with a pale edge reads on light and dark video alike. */
+  .btn{position:fixed;display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px 0 8px;border:1px solid rgba(255,255,255,.35);
+    border-radius:6px;background:var(--accent);color:#fff;font-size:13px;font-weight:600;cursor:pointer;
+    box-shadow:0 2px 8px rgba(0,0,0,.35);white-space:nowrap;line-height:1;user-select:none;
+    visibility:hidden;opacity:0;pointer-events:none;
+    transition:opacity 150ms var(--ease-out),visibility 0s 150ms,transform 160ms var(--ease-out),background-color 120ms ease}
+  .btn.on{visibility:visible;opacity:1;pointer-events:auto;transition-delay:0s}
+  .btn:active{transform:scale(.97);background:var(--accent-down)}
   .btn svg{width:15px;height:15px;flex:none}
-  .count{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#7657ff;font-size:11px;display:inline-flex;align-items:center;justify-content:center}
-  .btn:hover .count{background:rgba(0,0,0,.3)}
+  .count{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:rgba(0,0,0,.3);font-size:11px;font-variant-numeric:tabular-nums;
+    display:inline-flex;align-items:center;justify-content:center}
   .count:empty{display:none}
-  .menu{position:fixed;display:none;width:360px;max-width:calc(100vw - 16px);overflow:auto;border-radius:10px;background:#0f1729;color:#e8eefc;
-    border:1px solid #273457;box-shadow:0 12px 32px rgba(0,0,0,.55);padding:6px 0;font-size:12.5px}
-  .group{padding:8px 12px 3px;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:#8ea0c4;display:flex;justify-content:space-between;gap:8px}
-  .group.now{color:#23d5ff}
-  .group .meta{text-transform:none;letter-spacing:0;color:#6c7ea3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 12px;cursor:pointer}
-  .item:hover{background:#1c2846}
-  .item.best .label{color:#fff;font-weight:600}
-  .item.disabled{cursor:default;opacity:.6}
-  .item.disabled:hover{background:none}
-  .label{white-space:nowrap}
-  .detail{color:#8ea0c4;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .sep{height:1px;background:#22304f;margin:6px 0}
-  .muted{padding:10px 12px;color:#8ea0c4;line-height:1.4}
-  .foot{color:#9fb0d2}
-  .title{padding:2px 12px 6px;color:#cfd8ee;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  /* Grows out of the button: from its top right corner. Leaves faster than it comes. */
+  .menu{position:fixed;width:360px;max-width:calc(100vw - 16px);overflow:auto;border-radius:6px;background:var(--field);color:var(--text);
+    border:1px solid var(--line);box-shadow:0 8px 24px rgba(0,0,0,.28);padding:4px;font-size:13px;
+    visibility:hidden;opacity:0;pointer-events:none;transform:scale(.97);transform-origin:top right;
+    transition:opacity 100ms var(--ease-out),transform 100ms var(--ease-out),visibility 0s 100ms}
+  .menu.on{visibility:visible;opacity:1;pointer-events:auto;transform:none;transition-duration:150ms,150ms,0s;transition-delay:0s}
+  .group{padding:8px 8px 2px;font-size:12px;font-weight:600;display:flex;justify-content:space-between;gap:8px}
+  .group .meta{font-weight:400;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .item{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:32px;padding:6px 8px;border-radius:4px;cursor:pointer}
+  .item:active{background:var(--down)}
+  .item.best .label{font-weight:600}
+  .item.disabled{cursor:default;color:var(--muted)}
+  .item.disabled:active{background:none}
+  .label{white-space:nowrap;font-variant-numeric:tabular-nums}
+  .detail{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sep{height:1px;background:var(--line);margin:4px 8px}
+  .muted{padding:8px;color:var(--muted);line-height:1.4}
+  .title{padding:0 8px 6px;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+  .item:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+  @media (hover:hover) and (pointer:fine){
+    .btn:hover:not(:active){background:var(--accent-hot)}
+    .item:hover:not(.disabled,:active){background:var(--hover)}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .btn:active,.menu{transform:none}
+  }
 </style>
-<div class="btn" part="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m6.5 10 5.5 5.5 5.5-5.5"/><path d="M5 20h14"/></svg><span class="text">Download</span><span class="count"></span></div>
+<div class="btn" part="button" role="button" tabindex="0" aria-haspopup="menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m6.5 10 5.5 5.5 5.5-5.5"/><path d="M5 20h14"/></svg><span class="text">Download</span><span class="count"></span></div>
 <div class="menu" role="menu"></div>`;
     button = root.querySelector(".btn");
     menu = root.querySelector(".menu");
@@ -244,6 +265,12 @@
       host.addEventListener(type, e => e.stopPropagation());
     }
     button.addEventListener("click", e => { e.preventDefault(); menuOpen ? closeMenu() : openMenu(); });
+    // The keyboard: Enter or Space presses what has the focus, and the page doesn't hear it.
+    root.addEventListener("keydown", e => {
+      const on = e.target.closest && e.target.closest(".btn,.item[tabindex]");
+      if (!on || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault(); e.stopPropagation(); on.click();
+    });
     setCount(count);
     mount();
   }
@@ -266,8 +293,8 @@
     if (menuOpen) {
       const mw = Math.min(360, vw - 16);
       menu.style.left = Math.max(8, Math.min(left + bw - mw, vw - mw - 8)) + "px";
-      menu.style.top = (top + 34) + "px";
-      menu.style.maxHeight = Math.max(160, innerHeight - top - 50) + "px";
+      menu.style.top = (top + 36) + "px";
+      menu.style.maxHeight = Math.max(160, innerHeight - top - 52) + "px";
     }
     return true;
   }
@@ -279,12 +306,12 @@
     target = el;
     shownUntil = Math.max(shownUntil, Date.now() + (ms || HIDE_AFTER));
     mount();
-    if (place()) button.style.display = "inline-flex";
+    if (place()) button.classList.add("on");
     if (!timer) timer = setInterval(tick, 200);
   }
 
   function hide() {
-    if (button) button.style.display = "none";
+    if (button) button.classList.remove("on");
     closeMenu();
     clearInterval(timer); timer = 0; target = null;
   }
@@ -315,6 +342,8 @@
   function row(cls, label, detail) {
     const div = document.createElement("div");
     div.className = "item " + cls;
+    div.setAttribute("role", "menuitem");
+    if (/\bdisabled\b/.test(cls)) div.setAttribute("aria-disabled", "true"); else div.tabIndex = 0;
     const a = document.createElement("span"); a.className = "label"; a.textContent = label;
     const b = document.createElement("span"); b.className = "detail"; b.textContent = detail || "";
     div.append(a, b);
@@ -567,7 +596,7 @@
 
   function openMenu() {
     menuOpen = true;
-    menu.style.display = "block";
+    menu.classList.add("on");
     menu.textContent = "";
     const loading = document.createElement("div"); loading.className = "muted"; loading.textContent = "Loading…";
     menu.appendChild(loading);
@@ -577,7 +606,7 @@
 
   function closeMenu() {
     menuOpen = false;
-    if (menu) menu.style.display = "none";
+    if (menu) menu.classList.remove("on");
     shownUntil = Date.now() + 1200;
   }
 

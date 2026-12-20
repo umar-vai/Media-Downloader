@@ -342,12 +342,12 @@ impl ScreenRecorder {
             Some(rg) => format!("{} {}×{} ({}, {})", t("Area"), rg.w, rg.h, rg.x, rg.y),
             None => whole.get(self.settings.monitor).cloned().unwrap_or_else(|| whole[0].clone()),
         };
-        if let Some(i) = self.combo(ui, "scr-what", r(o, 110.0, y, 230.0, 21.0), &shown, &whole, idle) {
+        if let Some(i) = self.combo(ui, "scr-what", r(o, 110.0, y, 230.0, 24.0), &shown, &whole, idle) {
             self.settings.monitor = i;
             self.settings.region = None;
             self.frame = None;
         }
-        if winui::button(ui, r(o, 348.0, y - 1.0, 136.0, 23.0), "Select area...", ButtonKind::Normal, false, None)
+        if winui::button(ui, r(o, 348.0, y - 1.0, 136.0, 24.0), "Select area...", if idle { ButtonKind::Normal } else { ButtonKind::Disabled }, false, None)
             .clicked()
             && idle
         {
@@ -364,16 +364,16 @@ impl ScreenRecorder {
         // Quality.
         winui::label(&p, o.x + 16.0, o.y + y + 15.0, t("Frames:"), idle);
         let rates: Vec<String> = FRAME_RATES.iter().map(|f| format!("{f} fps")).collect();
-        if let Some(i) = self.combo(ui, "scr-fps", r(o, 110.0, y, 90.0, 21.0), &format!("{} fps", self.settings.fps), &rates, idle) {
+        if let Some(i) = self.combo(ui, "scr-fps", r(o, 110.0, y, 90.0, 24.0), &format!("{} fps", self.settings.fps), &rates, idle) {
             self.settings.fps = FRAME_RATES[i];
         }
         winui::label(&p, o.x + 214.0, o.y + y + 15.0, t("Quality:"), idle);
         let qualities: Vec<String> = QUALITIES.iter().map(|(n, _)| t(n).to_owned()).collect();
-        if let Some(i) = self.combo(ui, "scr-quality", r(o, 280.0, y, 100.0, 21.0), &t(&self.settings.quality.clone()).to_owned(), &qualities, idle) {
+        if let Some(i) = self.combo(ui, "scr-quality", r(o, 280.0, y, 100.0, 24.0), &t(&self.settings.quality.clone()).to_owned(), &qualities, idle) {
             self.settings.quality = QUALITIES[i].0.to_owned();
         }
         let sizes: Vec<String> = RESOLUTIONS.iter().map(|(n, _)| t(n).to_owned()).collect();
-        if let Some(i) = self.combo(ui, "scr-size", r(o, 388.0, y, 96.0, 21.0), &t(&self.settings.resolution.clone()).to_owned(), &sizes, idle) {
+        if let Some(i) = self.combo(ui, "scr-size", r(o, 388.0, y, 96.0, 24.0), &t(&self.settings.resolution.clone()).to_owned(), &sizes, idle) {
             self.settings.resolution = RESOLUTIONS[i].0.to_owned();
         }
         y += 32.0;
@@ -391,30 +391,30 @@ impl ScreenRecorder {
             .iter()
             .find(|(_, k)| *k == self.settings.encoder)
             .map_or("Auto", |(n, _)| n);
-        if let Some(i) = self.combo(ui, "scr-encoder", r(o, 110.0, y, 180.0, 21.0), t(shown), &encoders, idle) {
+        if let Some(i) = self.combo(ui, "scr-encoder", r(o, 110.0, y, 180.0, 24.0), t(shown), &encoders, idle) {
             self.settings.encoder = ENCODERS[i].1.to_owned();
         }
         let containers = vec!["MP4".to_owned(), "MKV".to_owned()];
         let shown = self.settings.container.clone();
-        if let Some(i) = self.combo(ui, "scr-container", r(o, 300.0, y, 80.0, 21.0), &shown, &containers, idle) {
+        if let Some(i) = self.combo(ui, "scr-container", r(o, 300.0, y, 80.0, 24.0), &shown, &containers, idle) {
             self.settings.container = containers[i].clone();
         }
         let mut mouse = self.settings.draw_mouse;
-        if winui::checkbox(ui, pos2(o.x + 392.0, o.y + y + 3.0), &mut mouse, "Mouse pointer", idle).changed() {
+        if winui::checkbox(ui, pos2(o.x + 392.0, o.y + y + 5.0), &mut mouse, "Mouse pointer", idle).changed() {
             self.settings.draw_mouse = mouse;
         }
         y += 36.0;
 
         // Sound.
         let mut system = self.settings.system_audio;
-        if winui::checkbox(ui, pos2(o.x + 16.0, o.y + y + 3.0), &mut system, "System sound", idle).changed() {
+        if winui::checkbox(ui, pos2(o.x + 16.0, o.y + y + 5.0), &mut system, "System sound", idle).changed() {
             self.settings.system_audio = system;
         }
         let default_out = t("Default speaker or headset").to_owned();
         let mut outs = vec![default_out.clone()];
         outs.extend(self.speakers.iter().cloned());
         let shown = self.settings.speaker.clone().unwrap_or(default_out);
-        if let Some(i) = self.combo(ui, "scr-speaker", r(o, 150.0, y, 334.0, 21.0), &shown, &outs, idle && self.settings.system_audio) {
+        if let Some(i) = self.combo(ui, "scr-speaker", r(o, 150.0, y, 334.0, 24.0), &shown, &outs, idle && self.settings.system_audio) {
             self.settings.speaker = (i > 0).then(|| outs[i].clone());
         }
         y += 30.0;
@@ -423,7 +423,7 @@ impl ScreenRecorder {
         let mut ins = vec![none.clone()];
         ins.extend(self.mics.iter().cloned());
         let shown = self.settings.microphone.clone().unwrap_or(none);
-        if let Some(i) = self.combo(ui, "scr-mic", r(o, 150.0, y, 334.0, 21.0), &shown, &ins, idle) {
+        if let Some(i) = self.combo(ui, "scr-mic", r(o, 150.0, y, 334.0, 24.0), &shown, &ins, idle) {
             self.settings.microphone = (i > 0).then(|| ins[i].clone());
         }
         y += 32.0;
@@ -436,18 +436,18 @@ impl ScreenRecorder {
             cams.extend(f.webcams.iter().cloned());
         }
         let shown = self.settings.webcam.clone().unwrap_or(no_cam);
-        if let Some(i) = self.combo(ui, "scr-cam", r(o, 150.0, y, 150.0, 21.0), &shown, &cams, idle) {
+        if let Some(i) = self.combo(ui, "scr-cam", r(o, 150.0, y, 150.0, 24.0), &shown, &cams, idle) {
             self.settings.webcam = (i > 0).then(|| cams[i].clone());
         }
         let has_cam = self.settings.webcam.is_some();
         let places: Vec<String> = WEBCAM_POSITIONS.iter().map(|n| t(n).to_owned()).collect();
         let shown = self.settings.webcam_position.clone();
-        if let Some(i) = self.combo(ui, "scr-cam-at", r(o, 308.0, y, 100.0, 21.0), t(&shown), &places, idle && has_cam) {
+        if let Some(i) = self.combo(ui, "scr-cam-at", r(o, 308.0, y, 100.0, 24.0), t(&shown), &places, idle && has_cam) {
             self.settings.webcam_position = WEBCAM_POSITIONS[i].to_owned();
         }
         let cam_sizes: Vec<String> = WEBCAM_SIZES.iter().map(|(n, _)| t(n).to_owned()).collect();
         let shown = self.settings.webcam_size.clone();
-        if let Some(i) = self.combo(ui, "scr-cam-size", r(o, 416.0, y, 68.0, 21.0), t(&shown), &cam_sizes, idle && has_cam) {
+        if let Some(i) = self.combo(ui, "scr-cam-size", r(o, 416.0, y, 68.0, 24.0), t(&shown), &cam_sizes, idle && has_cam) {
             self.settings.webcam_size = WEBCAM_SIZES[i].0.to_owned();
         }
         y += 36.0;
@@ -458,10 +458,10 @@ impl ScreenRecorder {
             (None, Some(m)) => m.levels(),
             _ => (0.0, 0.0),
         };
-        winui::label(&p, o.x + 16.0, o.y + y + 10.0, t("System"), true);
+        winui::label(&p, o.x + 16.0, o.y + y + 7.0, t("System"), true);
         winui::meter(&p, r(o, 110.0, y, W - 126.0, 12.0), sys);
         y += 20.0;
-        winui::label(&p, o.x + 16.0, o.y + y + 10.0, t("Microphone"), true);
+        winui::label(&p, o.x + 16.0, o.y + y + 7.0, t("Microphone"), true);
         winui::meter(&p, r(o, 110.0, y, W - 126.0, 12.0), mic);
         y += 28.0;
 
@@ -469,7 +469,7 @@ impl ScreenRecorder {
         winui::label(&p, o.x + 16.0, o.y + y + 15.0, t("Save to:"), true);
         let folder = self.settings.output_dir.display().to_string();
         winui::fit(ui, &p, o.x + 110.0, o.y + y + 15.0, &folder, winui::TEXT(), o.x + W - 104.0, ("scr-folder", 0));
-        if winui::button(ui, r(o, W - 96.0, y, 80.0, 23.0), "Change...", ButtonKind::Normal, false, None).clicked()
+        if winui::button(ui, r(o, W - 96.0, y, 80.0, 24.0), "Change...", if idle { ButtonKind::Normal } else { ButtonKind::Disabled }, false, None).clicked()
             && idle
         {
             // Off the window thread: a dialog held open isn't a frozen window.
@@ -489,9 +489,11 @@ impl ScreenRecorder {
         let elapsed = self.session.as_ref().map(Session::elapsed).unwrap_or_default();
         let secs = elapsed.as_secs();
         let size = self.session.as_ref().map(Session::bytes).unwrap_or(0);
+        let dot = self.session.as_ref().map(|s| s.state() == State::Recording);
+        super::record_dot(&p, pos2(o.x + 21.0, o.y + y + 8.0), dot);
         winui::text(
             &p,
-            o.x + 16.0,
+            o.x + if dot.is_some() { 32.0 } else { 16.0 },
             o.y + y + 12.0,
             &format!(
                 "{:02}:{:02}:{:02}   {:.1} MB",
@@ -505,14 +507,14 @@ impl ScreenRecorder {
         winui::fit(ui, &p, o.x + 180.0, o.y + y + 12.0, &self.status, winui::MUTED(), o.x + W - 16.0, ("scr-status", 0));
 
         // Buttons.
-        let by = H - 34.0;
+        let by = H - 36.0;
         let state = self.session.as_ref().map(Session::state);
         let label = match state {
             None => "Record",
             Some(State::Recording) => "Pause",
             Some(State::Paused) => "Resume",
         };
-        if winui::button(ui, r(o, 16.0, by, 90.0, 23.0), label, ButtonKind::Default, false, None).clicked()
+        if winui::button(ui, r(o, 16.0, by, 90.0, 24.0), label, ButtonKind::Default, false, None).clicked()
             && self.finishing.is_none()
             && self.picking.is_none()
         {
@@ -530,21 +532,21 @@ impl ScreenRecorder {
                 }
             }
         }
-        if winui::button(ui, r(o, 114.0, by, 90.0, 23.0), "Stop", ButtonKind::Normal, false, None).clicked()
+        if winui::button(ui, r(o, 114.0, by, 90.0, 24.0), "Stop", if self.session.is_some() { ButtonKind::Normal } else { ButtonKind::Disabled }, false, None).clicked()
             && self.session.is_some()
         {
             self.stop();
         }
-        if winui::button(ui, r(o, 212.0, by, 110.0, 23.0), "Open folder", ButtonKind::Normal, false, None).clicked() {
+        if winui::button(ui, r(o, 212.0, by, 110.0, 24.0), "Open folder", ButtonKind::Normal, false, None).clicked() {
             let _ = std::fs::create_dir_all(&self.settings.output_dir);
             crate::launch::open(&self.settings.output_dir);
         }
         if let Some(file) = self.saved.clone()
-            && winui::button(ui, r(o, 330.0, by, 70.0, 23.0), "Play", ButtonKind::Normal, false, None).clicked()
+            && winui::button(ui, r(o, 330.0, by, 70.0, 24.0), "Play", ButtonKind::Normal, false, None).clicked()
         {
             crate::launch::open(&file);
         }
-        let close = winui::button(ui, r(o, W - 76.0, by, 60.0, 23.0), "Close", ButtonKind::Normal, false, None).clicked();
+        let close = winui::button(ui, r(o, W - 76.0, by, 60.0, 24.0), "Close", ButtonKind::Normal, false, None).clicked();
         if (close || (self.open.is_none() && winui::escape_pressed(ui))) && !self.busy() {
             self.save_settings();
             Outcome::Closed

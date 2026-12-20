@@ -1,3 +1,16 @@
+## Media Downloader 7.4.0
+
+The whole app is polished: every window, the recorders, the editor and the browser extension. The layout and the nine themes are the same.
+
+- **Controls answer as you press them.** Buttons give a little when pressed, drop-down lists open out of their box, the line under the tabs slides to the next one, and a change of theme fades instead of flashing. When Windows' "Animation effects" setting is off, nothing moves.
+- **Nothing moves without a reason.** The shine on the progress bar and the pulsing Updates badge are gone: a bar moves only as its download does.
+- **The list fits its window.** All the columns show when the app opens, sizes and speeds line up on the right, and the widths you drag are kept. Double-click a column's edge to get the usual widths back. A click between two rows no longer clears the selection.
+- **An empty list says why**, and offers the way on: add a download, clear the search or show all.
+- **The keyboard works in more places.** The arrow keys, Page Up/Down, Home and End walk the list, with Shift to select on the way. Tab shows which control it is on.
+- **Text is easier to read** in every theme, also on the selected row and over a half-filled progress bar. The white line under the toolbar in dark themes is gone.
+- **The editor** starts with an Open button instead of a black box.
+- **The browser extension** looks like the app, in light and dark, and its Download menu works with the keyboard. Reload the extension (or restart the browser) to get this.
+
 ## Media Downloader 7.3.7
 
 - **A stream no longer stops partway with nothing happening.** An anime episode (a stream in pieces) could sit at "Receiving data... (543 of 688 pieces)" with no transfer rate and no time left, for good. A connection the server kept open without sending anything held its piece forever, and the download waited for it. Now a connection that stops sending (or sends only a trickle) for 30 seconds is dropped and its piece is asked again on a fresh one.

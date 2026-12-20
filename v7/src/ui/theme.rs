@@ -111,9 +111,9 @@ pub const LIGHT: Palette = Palette {
     dark: false,
     bg: c(0xf0f0f0),
     text: c(0x1a1a1a),
-    muted: c(0x6d6d6d),
+    muted: c(0x636363),
     disabled: c(0xa0a0a0),
-    placeholder: c(0x999999),
+    placeholder: c(0x747474),
     field: c(0xffffff),
     field_off: c(0xf4f4f4),
     field_edge: c(0x828790),
@@ -123,7 +123,7 @@ pub const LIGHT: Palette = Palette {
     check_edge: c(0x808080),
     arrow: c(0x404040),
     accent: c(0x0078d4),
-    accent_hot: c(0x1a86d9),
+    accent_hot: c(0x1779c3),
     accent_down: c(0x006cbe),
     accent_edge: c(0x005a9e),
     on_accent: c(0xffffff),
@@ -132,8 +132,8 @@ pub const LIGHT: Palette = Palette {
     select: c(0xcce4f7),
     button: c(0xfdfdfd),
     button_edge: c(0xc0c0c0),
-    error: c(0xc42b1c),
-    success: c(0x0f7b0f),
+    error: c(0xbc291b),
+    success: c(0x0e720e),
     warn: c(0xe0a000),
     status: c(0x0000ff),
     link: c(0x0066cc),
@@ -155,7 +155,7 @@ pub const DARK: Palette = Palette {
     text: c(0xe8e8e8),
     muted: c(0xa0a0a0),
     disabled: c(0x6a6a6a),
-    placeholder: c(0x7a7a7a),
+    placeholder: c(0x929292),
     field: c(0x2b2b2b),
     field_off: c(0x262626),
     field_edge: c(0x5a5a5a),
@@ -164,14 +164,14 @@ pub const DARK: Palette = Palette {
     border_soft: c(0x333333),
     check_edge: c(0x8a8a8a),
     arrow: c(0xc0c0c0),
-    accent: c(0x3b8eea),
-    accent_hot: c(0x5aa2f0),
+    accent: c(0x2f70b9),
+    accent_hot: c(0x4378b2),
     accent_down: c(0x2a78d0),
     accent_edge: c(0x2a6ea8),
     on_accent: c(0xffffff),
     hover: c(0x2d3a46),
     hover_strong: c(0x34506a),
-    select: c(0x264f78),
+    select: c(0x19344f),
     button: c(0x2d2d2d),
     button_edge: c(0x4a4a4a),
     error: c(0xff6b5b),
@@ -210,6 +210,7 @@ pub const MONOCHROME: Palette = Palette {
     sidebar: c(0xf5f5f5),
     picture: c(0xeeeeee),
     list_alt: c(0xfafafa),
+    muted: c(0x5b5b5b),
     ..LIGHT
 };
 
@@ -219,7 +220,7 @@ pub const NEON: Palette = Palette {
     text: c(0xe6fbff),
     muted: c(0x8aa0b8),
     disabled: c(0x4a5568),
-    placeholder: c(0x5a6a80),
+    placeholder: c(0x738093),
     field: c(0x141420),
     field_off: c(0x10101a),
     field_edge: c(0x3a2c6a),
@@ -235,7 +236,7 @@ pub const NEON: Palette = Palette {
     on_accent: c(0x0d0d14),
     hover: c(0x1c1530),
     hover_strong: c(0x2a1a45),
-    select: c(0x3a0f4a),
+    select: c(0x380f48),
     button: c(0x161624),
     button_edge: c(0x3a2c5a),
     error: c(0xff3b6b),
@@ -277,7 +278,7 @@ pub const INVERSE: Palette = Palette {
     on_accent: c(0x000000),
     hover: c(0x262600),
     hover_strong: c(0x3a3a00),
-    select: c(0x4d4d00),
+    select: c(0x2c2c00),
     button: c(0x000000),
     button_edge: c(0xffffff),
     error: c(0xff5555),
@@ -300,13 +301,13 @@ pub const INVERSE: Palette = Palette {
 pub const OCEAN: Palette = Palette {
     bg: c(0xe6f0f7),
     text: c(0x0b2540),
-    muted: c(0x4f6b85),
+    muted: c(0x435b71),
     field_edge: c(0x7c9bb8),
     readonly: c(0xf6fafd),
     border: c(0xb4cbdd),
     border_soft: c(0xc8dae8),
     accent: c(0x0077b6),
-    accent_hot: c(0x168ac9),
+    accent_hot: c(0x147cb5),
     accent_down: c(0x00669c),
     accent_edge: c(0x005a8c),
     hover: c(0xd6ebf8),
@@ -326,19 +327,21 @@ pub const OCEAN: Palette = Palette {
     header_bottom: c(0xe3eef7),
     sidebar: c(0xdcebf6),
     picture: c(0xdbe9f4),
+    error: c(0xa92518),
+    success: c(0x0d670d),
     ..LIGHT
 };
 
 pub const FOREST: Palette = Palette {
     bg: c(0xe9f0e6),
     text: c(0x1c2b1a),
-    muted: c(0x5a6b55),
+    muted: c(0x4e5d4a),
     field_edge: c(0x86a07d),
     readonly: c(0xf7faf6),
     border: c(0xbccdb5),
     border_soft: c(0xcfdcc9),
     accent: c(0x2e7d32),
-    accent_hot: c(0x3d8f41),
+    accent_hot: c(0x39853c),
     accent_down: c(0x256b29),
     accent_edge: c(0x1f5b22),
     hover: c(0xdcebd6),
@@ -346,8 +349,8 @@ pub const FOREST: Palette = Palette {
     select: c(0xb7dbad),
     button: c(0xf7fbf5),
     button_edge: c(0xa5bf9c),
-    status: c(0x2e7d32),
-    link: c(0x2e7d32),
+    status: c(0x2d7a31),
+    link: c(0x2d7a31),
     link_hot: c(0x1b5e20),
     track: c(0xdbe5d7),
     bar_top: c(0x66bb6a),
@@ -358,19 +361,21 @@ pub const FOREST: Palette = Palette {
     header_bottom: c(0xe6efe2),
     sidebar: c(0xe0ebdb),
     picture: c(0xdfe9da),
+    error: c(0xab2519),
+    success: c(0x0d680d),
     ..LIGHT
 };
 
 pub const SUNSET: Palette = Palette {
     bg: c(0xfbeee4),
     text: c(0x3a1f14),
-    muted: c(0x8a6150),
+    muted: c(0x715042),
     field_edge: c(0xc79a85),
     readonly: c(0xfffaf7),
     border: c(0xe5c6b6),
     border_soft: c(0xefd8cb),
-    accent: c(0xe8590c),
-    accent_hot: c(0xf06a1f),
+    accent: c(0xbe490a),
+    accent_hot: c(0xc05519),
     accent_down: c(0xcc4c08),
     accent_edge: c(0xb54306),
     hover: c(0xfde3d2),
@@ -390,8 +395,83 @@ pub const SUNSET: Palette = Palette {
     header_bottom: c(0xf8e7db),
     sidebar: c(0xf8e4d6),
     picture: c(0xf6e1d3),
+    error: c(0xa72418),
+    success: c(0x0c650c),
     ..LIGHT
 };
+
+impl Palette {
+    /// Between two themes: `t` 0 is this one, 1 is `to`.
+    fn toward(&self, to: &Palette, t: f32) -> Palette {
+        let m = |a, b| crate::motion::mix(a, b, t);
+        Palette {
+            dark: to.dark,
+            bg: m(self.bg, to.bg),
+            text: m(self.text, to.text),
+            muted: m(self.muted, to.muted),
+            disabled: m(self.disabled, to.disabled),
+            placeholder: m(self.placeholder, to.placeholder),
+            field: m(self.field, to.field),
+            field_off: m(self.field_off, to.field_off),
+            field_edge: m(self.field_edge, to.field_edge),
+            readonly: m(self.readonly, to.readonly),
+            border: m(self.border, to.border),
+            border_soft: m(self.border_soft, to.border_soft),
+            check_edge: m(self.check_edge, to.check_edge),
+            arrow: m(self.arrow, to.arrow),
+            accent: m(self.accent, to.accent),
+            accent_hot: m(self.accent_hot, to.accent_hot),
+            accent_down: m(self.accent_down, to.accent_down),
+            accent_edge: m(self.accent_edge, to.accent_edge),
+            on_accent: m(self.on_accent, to.on_accent),
+            hover: m(self.hover, to.hover),
+            hover_strong: m(self.hover_strong, to.hover_strong),
+            select: m(self.select, to.select),
+            button: m(self.button, to.button),
+            button_edge: m(self.button_edge, to.button_edge),
+            error: m(self.error, to.error),
+            success: m(self.success, to.success),
+            warn: m(self.warn, to.warn),
+            status: m(self.status, to.status),
+            link: m(self.link, to.link),
+            link_hot: m(self.link_hot, to.link_hot),
+            track: m(self.track, to.track),
+            bar_top: m(self.bar_top, to.bar_top),
+            bar_bottom: m(self.bar_bottom, to.bar_bottom),
+            list: m(self.list, to.list),
+            list_alt: m(self.list_alt, to.list_alt),
+            header_top: m(self.header_top, to.header_top),
+            header_bottom: m(self.header_bottom, to.header_bottom),
+            sidebar: m(self.sidebar, to.sidebar),
+            picture: m(self.picture, to.picture),
+        }
+    }
+}
+
+/// How bright a colour looks (WCAG's relative luminance).
+fn luminance(c: Color32) -> f32 {
+    let f = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+}
+
+/// WCAG's contrast of two colours, 1 to 21.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// The ink, white or near black, that reads best on `face`.
+pub fn ink_on(face: Color32) -> Color32 {
+    let dark = c(0x111111);
+    if contrast(face, Color32::WHITE) >= contrast(face, dark) { Color32::WHITE } else { dark }
+}
+
+/// A change of theme on its way: the colours it left, and when.
+static CHANGE: RwLock<Option<(Palette, Palette, std::time::Instant)>> = RwLock::new(None);
+const CHANGE_SECS: f32 = 0.2;
 
 static CURRENT: RwLock<Palette> = RwLock::new(LIGHT);
 static CHOSEN: RwLock<String> = RwLock::new(String::new());
@@ -399,6 +479,11 @@ static CHOSEN: RwLock<String> = RwLock::new(String::new());
 /// The colours now.
 pub fn pal() -> Palette {
     CURRENT.read().map(|p| *p).unwrap_or(LIGHT)
+}
+
+/// The colours a change of theme is going to (those of now when none is on its way).
+pub fn target() -> Palette {
+    CHANGE.read().ok().and_then(|c| c.map(|(_, to, _)| to)).unwrap_or_else(pal)
 }
 
 /// Windows' own choice for apps: true when it is dark.
@@ -434,17 +519,47 @@ pub fn palette_of(name: &str) -> Palette {
     }
 }
 
-/// Use theme `name` from now on, in every window.
+/// Use theme `name` from now on, in every window. A change fades from the old colours (no flash
+/// from dark to light).
 pub fn set(ctx: &egui::Context, name: &str) {
     let p = palette_of(name);
-    if let Ok(mut c) = CHOSEN.write() {
-        *c = name.to_string();
+    let first = match CHOSEN.write() {
+        Ok(mut c) => std::mem::replace(&mut *c, name.to_string()).is_empty(),
+        Err(_) => true,
+    };
+    if !first {
+        if pal() != p
+            && let Ok(mut c) = CHANGE.write()
+        {
+            *c = Some((pal(), p, std::time::Instant::now()));
+        }
+        ctx.request_repaint();
+        return;
     }
     if let Ok(mut c) = CURRENT.write() {
         *c = p;
     }
     style(ctx, &p);
     ctx.request_repaint();
+}
+
+/// Once a frame: a change of theme goes on.
+pub fn tick(ctx: &egui::Context) {
+    let Some((from, to, at)) = CHANGE.read().ok().and_then(|c| *c) else { return };
+    let t = at.elapsed().as_secs_f32() / CHANGE_SECS;
+    let p = if t >= 1.0 { to } else { from.toward(&to, crate::motion::Curve::Ease.at(t)) };
+    if let Ok(mut c) = CURRENT.write() {
+        *c = p;
+    }
+    style(ctx, &p);
+    if t >= 1.0 {
+        if let Ok(mut c) = CHANGE.write() {
+            *c = None;
+        }
+        ctx.request_repaint();
+    } else {
+        crate::motion::next_frame(ctx);
+    }
 }
 
 /// "Follow Windows": a change of Windows' light/dark setting is followed (checked now and then).
@@ -460,7 +575,7 @@ pub fn follow_windows(ctx: &egui::Context) {
         return;
     }
     ctx.data_mut(|d| d.insert_temp(key, now));
-    if palette_of(&chosen) != pal() {
+    if CHANGE.read().is_ok_and(|c| c.is_none()) && palette_of(&chosen) != pal() {
         set(ctx, &chosen);
     }
 }
@@ -489,7 +604,21 @@ fn style(ctx: &egui::Context, p: &Palette) {
     style.spacing.item_spacing = egui::vec2(6.0, 4.0);
     style.spacing.button_padding = egui::vec2(8.0, 3.0);
     style.spacing.menu_margin = egui::Margin::same(4);
+    // A tooltip waits; the next one along the toolbar comes at once.
     style.interaction.tooltip_delay = 0.5;
+    style.interaction.tooltip_grace_time = 0.4;
+    // Scroll bars stay thin and pale until the pointer is on them.
+    style.spacing.scroll = egui::style::ScrollStyle {
+        bar_width: 8.0,
+        floating_width: 4.0,
+        dormant_handle_opacity: 0.25,
+        active_handle_opacity: 0.35,
+        interact_handle_opacity: 0.55,
+        interact_background_opacity: 0.0,
+        ..egui::style::ScrollStyle::floating()
+    };
+    // Menus and tooltips fade in.
+    style.animation_time = 0.125;
     let mut v = if p.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
     v.panel_fill = p.bg;
     v.window_fill = p.field;
@@ -522,9 +651,13 @@ fn style(ctx: &egui::Context, p: &Palette) {
     v.widgets.open.weak_bg_fill = p.hover;
     v.widgets.open.bg_fill = p.hover;
     v.widgets.open.fg_stroke = Stroke::new(1.0_f32, p.text);
-    v.menu_corner_radius = egui::CornerRadius::same(4);
-    v.window_corner_radius = egui::CornerRadius::same(6);
-    v.popup_shadow = egui::epaint::Shadow { offset: [2, 3], blur: 8, spread: 0, color: Color32::from_black_alpha(if p.dark { 120 } else { 40 }) };
+    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.corner_radius = crate::winui::CONTROL;
+        w.expansion = 0.0;
+    }
+    v.menu_corner_radius = crate::winui::PANEL;
+    v.window_corner_radius = crate::winui::PANEL;
+    v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(if p.dark { 120 } else { 36 }) };
     style.visuals = v;
     ctx.set_style(style);
 }
@@ -543,5 +676,47 @@ mod tests {
             assert!((lum(p.on_accent) - lum(p.accent)).abs() > 60.0, "{name}: text on the accent too faint");
             assert_eq!(p.dark, lum(p.bg) < 128.0, "{name}: dark flag");
         }
+    }
+
+    /// WCAG AA: 4.5 for text. Everything the windows write, on everything they write it on.
+    #[test]
+    fn every_theme_reads_well() {
+        let mut bad = Vec::new();
+        for name in super::THEMES {
+            let p = super::palette_of(name);
+            let backs = [("bg", p.bg), ("list", p.list), ("list_alt", p.list_alt), ("field", p.field)];
+            for (what, ink) in [("text", p.text), ("muted", p.muted), ("error", p.error), ("success", p.success), ("status", p.status), ("link", p.link)] {
+                for (on, back) in backs {
+                    let k = super::contrast(ink, back);
+                    if k < 4.5 {
+                        bad.push(format!("{name}: {what} on {on} {k:.2}"));
+                    }
+                }
+            }
+            for (what, ink) in [("error", p.error), ("success", p.success), ("muted", p.muted)] {
+                let k = super::contrast(ink, p.select);
+                if k < 4.5 {
+                    bad.push(format!("{name}: {what} on select {k:.2}"));
+                }
+            }
+            for (what, face) in [("accent", p.accent), ("accent_hot", p.accent_hot)] {
+                let k = super::contrast(p.on_accent, face);
+                if k < 4.5 {
+                    bad.push(format!("{name}: on_accent on {what} {k:.2}"));
+                }
+            }
+            let k = super::contrast(p.placeholder, p.field);
+            if k < 4.5 {
+                bad.push(format!("{name}: placeholder {k:.2}"));
+            }
+        }
+        assert!(bad.is_empty(), "\n{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn a_change_of_theme_ends_at_the_new_colours() {
+        assert_eq!(super::LIGHT.toward(&super::DARK, 1.0), super::DARK);
+        let half = super::LIGHT.toward(&super::DARK, 0.5);
+        assert!(half.bg.r() < super::LIGHT.bg.r() && half.bg.r() > super::DARK.bg.r());
     }
 }

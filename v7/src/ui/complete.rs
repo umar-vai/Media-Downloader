@@ -6,12 +6,13 @@
 
 use std::path::PathBuf;
 
-use egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use egui::{Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 use crate::app::NewDownload;
 use crate::dialogs::{self, Outcome};
 use crate::icons::Icon;
 use crate::model::Item;
+use crate::motion;
 use crate::util;
 use crate::winui::{self, ButtonKind, r};
 
@@ -52,6 +53,25 @@ pub struct Complete {
     pub already: Option<Box<NewDownload>>,
     /// "Download again" was pressed.
     pub again: bool,
+}
+
+/// The tick on the folder: the one moment of a download worth a flourish. The disc grows in, then
+/// the tick is drawn.
+fn done_mark(ui: &egui::Ui, at: egui::Pos2, id: u64) {
+    let x = motion::appear(ui.ctx(), egui::Id::new(("done-disc", id)), 0.25);
+    let drawn = if motion::reduced() { 1.0 } else { (motion::appear(ui.ctx(), egui::Id::new(("done-tick", id)), 0.5) * 1.6 - 0.6).clamp(0.0, 1.0) };
+    let size = if motion::reduced() { 1.0 } else { 0.9 + 0.1 * x };
+    let mut p = ui.painter().clone();
+    p.multiply_opacity(x);
+    p.circle(at, 8.0 * size, winui::SUCCESS(), Stroke::new(2.0_f32, winui::BG()));
+    let ink = Stroke::new(1.7_f32, crate::ui::theme::ink_on(winui::SUCCESS()));
+    let (a, b, c) = (at + vec2(-3.5, 0.2), at + vec2(-1.0, 2.7), at + vec2(3.7, -2.5));
+    // The short stroke is a third of the way.
+    let mut line = vec![a, a + (b - a) * (drawn * 3.0).min(1.0)];
+    if drawn > 1.0 / 3.0 {
+        line.push(b + (c - b) * ((drawn * 3.0 - 1.0) / 2.0));
+    }
+    p.add(egui::Shape::line(line, ink));
 }
 
 const W: f32 = 455.0;
@@ -110,6 +130,9 @@ impl Complete {
             }
             let p = ui.painter().clone();
             Icon::FolderOpen.image(true).paint_at(ui, r(o, 10.0, 11.0, 32.0, 32.0));
+            if !already {
+                done_mark(ui, o + vec2(37.0, 37.0), self.id);
+            }
             winui::text_bold(&p, o.x + 51.0, o.y + 22.0, title, winui::TEXT());
             let line = if already {
                 format!("This file is in the folder already: {} ({} Bytes)", util::size(self.size), util::integer(self.size))
@@ -126,9 +149,9 @@ impl Complete {
                 }
                 winui::fit(ui, &p, o.x + 51.0, o.y + 53.0, &taken, winui::MUTED(), o.x + W - 11.0, ("taken", self.id));
             }
-            winui::text(&p, o.x + 11.0, o.y + 76.0, "Address", winui::TEXT());
+            winui::text(&p, o.x + 11.0, o.y + 76.0, "Address", winui::MUTED());
             winui::readonly_field(ui, r(o, 11.0, 82.0, W - 22.0, 23.0), &self.url, ("c-url", self.id));
-            winui::text(&p, o.x + 11.0, o.y + 121.0, "The file saved as", winui::TEXT());
+            winui::text(&p, o.x + 11.0, o.y + 121.0, "Saved as", winui::MUTED());
             let shown = self.moved_to.clone().unwrap_or_else(|| self.path.clone());
             winui::readonly_field(ui, r(o, 11.0, 127.0, W - 22.0, 23.0), &shown.display().to_string(), ("c-path", self.id));
 
@@ -150,7 +173,7 @@ impl Complete {
                 None
             } else {
                 winui::checkbox(ui, o + vec2(14.0, 197.0), &mut self.dont_show, "Don't show this dialog again", true);
-                Some(winui::button(ui, snooze_rc, "Snooze  ▾", ButtonKind::Normal, false, None))
+                Some(winui::button(ui, snooze_rc, "Snooze...", ButtonKind::Normal, false, None))
             };
             if sresp.as_ref().is_some_and(|s| s.clicked()) {
                 self.snooze_open = !self.snooze_open;
@@ -158,7 +181,8 @@ impl Complete {
             if let (true, Some(sresp)) = (self.snooze_open, &sresp) {
                 let area = egui::Area::new(egui::Id::new(("snooze", self.id)))
                     .order(egui::Order::Foreground)
-                    .fixed_pos(pos2(snooze_rc.min.x, snooze_rc.max.y + 1.0))
+                    .pivot(egui::Align2::LEFT_BOTTOM)
+                    .fixed_pos(pos2(snooze_rc.min.x, snooze_rc.min.y - 3.0))
                     .show(ui.ctx(), |ui| {
                         egui::Frame::popup(ui.style()).show(ui, |ui| {
                             for (i, label) in SnoozeFor::LABELS.iter().enumerate() {
@@ -169,6 +193,9 @@ impl Complete {
                             }
                         });
                     });
+                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                    self.snooze_open = false;
+                }
                 if ui.input(|i| i.pointer.any_pressed()) && !area.response.hovered() && !sresp.hovered() {
                     self.snooze_open = false;
                 }
@@ -180,8 +207,9 @@ impl Complete {
             if grip.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
-            p.rect_filled(handle, CornerRadius::same(2), winui::FIELD());
-            p.rect_stroke(handle, CornerRadius::same(2), Stroke::new(1.0_f32, winui::FIELD_EDGE()), StrokeKind::Inside);
+            let hot = motion::hover(ui.ctx(), grip.id, grip.hovered());
+            p.rect_filled(handle, winui::CONTROL, motion::mix(winui::FIELD(), winui::pal().hover, hot));
+            p.rect_stroke(handle, winui::CONTROL, Stroke::new(1.0_f32, motion::mix(winui::FIELD_EDGE(), winui::ACCENT(), hot)), StrokeKind::Inside);
             Icon::DragOut.image(true).paint_at(ui, Rect::from_center_size(handle.center(), vec2(16.0, 16.0)));
             if grip.drag_started() {
                 #[cfg(windows)]
