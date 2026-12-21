@@ -41,6 +41,12 @@ pub struct NewDownload {
     pub audio_url: String,
 }
 
+impl NewDownload {
+    fn same(&self) -> crate::model::Same<'_> {
+        crate::model::Same { url: &self.url, page_url: &self.page_url, kind: &self.kind, mode: &self.mode, name: &self.name }
+    }
+}
+
 pub struct App {
     pub settings: Settings,
     pub list: List,
@@ -61,6 +67,8 @@ pub struct App {
     pub options: Option<ui::options::Options>,
     pub batch: Option<ui::batch::Batch>,
     pub asks: Vec<ui::ask::Ask>,
+    /// A window to bring to the front (its key), when the same thing is asked for again.
+    raise: Option<String>,
     pub screen_recorder: Option<crate::rec::screenwin::ScreenRecorder>,
     pub audio_recorder: Option<crate::rec::audiowin::AudioRecorder>,
     pub editor: Option<crate::rec::editorwin::MediaEditor>,
@@ -133,6 +141,7 @@ impl App {
             options: None,
             batch: None,
             asks: Vec::new(),
+            raise: None,
             screen_recorder: None,
             audio_recorder: None,
             editor: None,
@@ -303,6 +312,11 @@ impl App {
     /// A new download: asked again when it was downloaded before, then its window (or straight
     /// into the list).
     pub fn offer(&mut self, nd: NewDownload) {
+        // The same thing is downloading now, or waits in the list: a question instead of a
+        // second copy named "... (2)".
+        if !nd.again && self.settings.ask_redownload && self.unfinished(&nd) {
+            return;
+        }
         // Its file is in its folder already (an anime episode saved before, whose link has
         // changed since): "Already downloaded" instead of a second copy. A name only guessed
         // from the address is checked once its window has the real one.
@@ -329,6 +343,33 @@ impl App {
             let folder = self.folder_for(&nd);
             self.add(nd, folder, false);
         }
+    }
+
+    /// Asks about `nd` when the same thing is unfinished in the list, or its "Download file
+    /// info" is still open (then that comes to the front). False: it is new.
+    fn unfinished(&mut self, nd: &NewDownload) -> bool {
+        let new = nd.same();
+        if let Some(id) = self.list.find_unfinished(&new, |id| self.retry.contains_key(&id)) {
+            // Clicked again and again: one question is enough.
+            if let Some(a) = self.asks.iter().find(|a| a.about() == Some(id)) {
+                self.raise = Some(a.key().to_string());
+            } else if let Some(i) = self.list.get(id) {
+                self.asks.push(ui::ask::Ask::running(nd.clone(), i));
+            }
+            return true;
+        }
+        if let Some(fi) = self.file_infos.iter().find(|f| f.nd.same().is(&new) && !f.nd.again) {
+            self.raise = Some(fi.key().to_string());
+            return true;
+        }
+        false
+    }
+
+    /// Show a download: its row in the list, and its own window (an unfinished one).
+    fn show_download(&mut self, id: u64) {
+        self.main.selected = vec![id];
+        self.progress.entry(id).or_insert_with(|| ui::progress::ProgressWin::new(id, self.settings.show_details));
+        self.raise = Some(format!("progress-{id}"));
     }
 
     /// The file of this download, finished and in `folder` already.
@@ -908,6 +949,9 @@ impl App {
         // Questions.
         let mut i = 0;
         while i < self.asks.len() {
+            if let Some(item) = self.asks[i].about().and_then(|id| self.list.get(id)) {
+                self.asks[i].follow(item);
+            }
             match self.asks[i].show(ctx, i) {
                 crate::dialogs::Outcome::Open => i += 1,
                 crate::dialogs::Outcome::Closed => {
@@ -918,6 +962,9 @@ impl App {
                     self.answer(a, answer, ctx);
                 }
             }
+        }
+        if let Some(key) = self.raise.take() {
+            crate::dialogs::raise(ctx, &key);
         }
         // Properties.
         if let Some(p) = &mut self.properties {
@@ -1022,6 +1069,28 @@ impl App {
                         #[cfg(windows)]
                         crate::win::open(&i.path());
                     }
+                }
+                _ => {}
+            },
+            K::Running { nd, existing } => match answer {
+                0 => match self.list.get(existing).map(|i| (i.status, i.path())) {
+                    Some((Status::Complete, _path)) => {
+                        #[cfg(windows)]
+                        crate::win::open(&_path);
+                    }
+                    Some((status, _)) => {
+                        if status == Status::Paused {
+                            self.resume(existing);
+                        }
+                        self.show_download(existing);
+                    }
+                    // Removed from the list meanwhile: nothing left to show, so it downloads.
+                    None => self.offer(*nd),
+                },
+                1 => {
+                    let mut nd = *nd;
+                    nd.again = true;
+                    self.offer(nd);
                 }
                 _ => {}
             },

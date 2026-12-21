@@ -1,3 +1,14 @@
+## Media Downloader 7.5.5
+
+A smaller button on videos, a warning before the same download starts twice, and every quality without playing the video.
+
+- **Only the app's icon on videos.** The wide "Download" button is gone: the browser extension now shows just the app's icon. Click it for the list of qualities, as before. "Sent" shows beside it for a moment.
+- **The same link twice?** When a video or file is still downloading, waiting or stopped in the list and you send it again, the app says so and shows how far it is: **Show download** (or **Resume**), **Download again** or **Cancel**. No more "... (2)" copies by accident. This can be turned off in Options.
+- **All the qualities without pressing play.** Some sites showed only "HLS stream" until the video was played. The extension now reads more kinds of players. When that isn't enough, clicking the icon starts the video silently for a moment, catches its qualities, and puts it back as it was.
+- **The icon shows on pages opened right as the browser starts.** Before, such a page sometimes needed a reload.
+
+Reload the extension (or restart the browser) after updating to get the changes on videos.
+
 ## Media Downloader 7.5.0
 
 The editor works like a real video editor now, and the app has a new icon.

@@ -137,6 +137,13 @@ pub fn sizable_window<T>(
     out
 }
 
+/// Bring window `id` to the front.
+pub fn raise(ctx: &egui::Context, id: &str) {
+    let vid = egui::ViewportId::from_hash_of(("win", id));
+    ctx.send_viewport_cmd_to(vid, egui::ViewportCommand::Minimized(false));
+    ctx.send_viewport_cmd_to(vid, egui::ViewportCommand::Focus);
+}
+
 /// Forget where a window was (it opens centred next time).
 pub fn forget(ctx: &egui::Context, id: &str) {
     ctx.data_mut(|d| d.remove::<Pos2>(egui::Id::new(("win-pos", id))));

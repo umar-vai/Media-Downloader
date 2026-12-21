@@ -200,7 +200,7 @@ pub fn clean_error(stderr: &str) -> String {
     };
     let mut s: String = line.chars().take(300).collect();
     if s.contains("Sign in") || s.contains("login") || s.contains("cookies") {
-        s.push_str(" (open the page in your browser while signed in, then use its Download button)");
+        s.push_str(" (open the page in your browser while signed in, then click the app's icon on the video)");
     }
     s
 }

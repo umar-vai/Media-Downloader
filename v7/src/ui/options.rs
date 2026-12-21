@@ -39,7 +39,7 @@ impl Options {
                     y += 26.0;
                     winui::checkbox(ui, o + egui::vec2(x, y), &mut s.auto_check_updates, "Check for updates automatically", true);
                     y += 26.0;
-                    winui::checkbox(ui, o + egui::vec2(x, y), &mut s.ask_redownload, "Ask before downloading a file that was downloaded before", true);
+                    winui::checkbox(ui, o + egui::vec2(x, y), &mut s.ask_redownload, "Ask before downloading a file that is in the list already", true);
                     y += 44.0;
                     // The look: tried at once, kept with OK, undone with Cancel.
                     use crate::ui::theme::THEMES;
@@ -157,7 +157,7 @@ impl Options {
                     y += 26.0;
                     winui::text(&p, o.x + x + 19.0, o.y + y + 4.0, "Alt+click a link to let the browser download it itself.", winui::MUTED());
                     y += 30.0;
-                    winui::text(&p, o.x + x, o.y + y + 4.0, "The Download button on videos and the right-click menu always work.", winui::TEXT());
+                    winui::text(&p, o.x + x, o.y + y + 4.0, "The icon on videos and the right-click menu always work.", winui::TEXT());
                     y += 30.0;
                     winui::text(&p, o.x + x, o.y + y + 4.0, "To add the extension to Chrome, Edge or Brave: Browsers on the toolbar.", winui::TEXT());
                 }

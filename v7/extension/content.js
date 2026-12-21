@@ -38,7 +38,7 @@
     }
   });
 
-  let enabled = false, host = null, root = null, button = null, menu = null;
+  let enabled = false, host = null, root = null, button = null, menu = null, note = null;
   let target = null, shownUntil = 0, menuOpen = false, timer = 0, lastMove = 0, count = 0;
   let pointerX = -1, pointerY = -1, pointerAt = 0;
   let medias = [];
@@ -123,9 +123,20 @@
   // soon as the page loads instead of waiting for the player to request it.
   const MEDIA_LINK_RE = /\.(m3u8|mpd|mp4|webm|mkv|mov|m4v|m4a|mp3|ogg|opus|flac|wav)(\?|#|$)/i;
   const SCRIPT_PLAYLIST_RE = /https?:\\?\/\\?\/[^"'\s<>()]+?\.(?:m3u8|mpd)(?:\?[^"'\s<>()]*)?/gi;
+  // The same without its site: "/hls/master.m3u8" or "//cdn.site/master.m3u8", in quotes.
+  const SCRIPT_PATH_RE = /["'`](?:\\?\/){1,2}[^"'`\s<>(){}]+?\.(?:m3u8|mpd)(?:\?[^"'`\s<>()]*)?(?=\\?["'`])/gi;
+  const DATA_ATTRS = ["data-src", "data-url", "data-file", "data-video", "data-video-src", "data-stream", "data-hls", "data-source",
+    "data-setup", "data-config", "data-options", "data-player", "data-item"];
   const reported = new Set();
+  // As written in a script or an attribute ("https:\/\/a\/b.m3u8?x=1\u0026y=2"): unescaped.
+  // A sign left escaped makes a signed address wrong, and its playlist unreadable.
   function absolute(url) {
-    try { return new URL(String(url).replace(/\\\//g, "/").replace(/&amp;/g, "&"), location.href).href; } catch (e) { return ""; }
+    const plain = String(url).replace(/\\+u([0-9a-f]{4})/gi, (all, code) => String.fromCharCode(parseInt(code, 16)))
+      .replace(/\\+\//g, "/").replace(/\\+$/, "").replace(/&amp;/g, "&");
+    try { return new URL(plain, location.href).href; } catch (e) { return ""; }
+  }
+  function playlistsIn(text) {
+    return (text.match(SCRIPT_PLAYLIST_RE) || []).concat((text.match(SCRIPT_PATH_RE) || []).map(m => m.slice(1)));
   }
   function scanPage() {
     if (!enabled) return;
@@ -153,7 +164,15 @@
     for (const el of document.querySelectorAll("script:not([src])")) {
       const text = el.textContent || "";
       if (text.length > 400000 || !/m3u8|mpd/i.test(text)) continue;
-      for (const m of text.match(SCRIPT_PLAYLIST_RE) || []) add(m);
+      for (const m of playlistsIn(text)) add(m);
+    }
+    // Players set up by an attribute: data-src="....m3u8", data-setup='{"sources": [...]}'.
+    for (const el of document.querySelectorAll(DATA_ATTRS.map(a => `[${a}*=".m3u8"],[${a}*=".mpd"]`).join(","))) {
+      for (const a of DATA_ATTRS) {
+        const text = el.getAttribute(a) || "";
+        if (!/\.(m3u8|mpd)/i.test(text)) continue;
+        if (/[{\["']/.test(text)) { for (const m of playlistsIn(text)) add(m); } else add(text.trim());
+      }
     }
     if (urls.length) ask({type: "md-found", urls});
   }
@@ -203,6 +222,12 @@
     return best;
   }
 
+  // The app's icon (v7/assets/logo/logo.svg), drawn here: a page's rules can't block it.
+  const LOGO = `<svg viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="58" fill="#0B1F17"/><g fill="#9AE66E">${
+    [[41, 40], [67, 72], [93, 104], [119, 136], [145, 104], [171, 72], [197, 40]]
+      .map(([x, h]) => `<rect x="${x}" y="44" width="18" height="${h}" rx="9"/>`).join("")
+  }<rect x="56" y="200" width="144" height="18" rx="9"/></g></svg>`;
+
   function build() {
     host = document.createElement("md-download-button");
     host.style.cssText = "all:initial;position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;";
@@ -211,32 +236,37 @@
 <style>
   :host{all:initial}
   *{box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif}
-  .btn,.menu{
+  .btn,.menu,.note{--ease-out:cubic-bezier(.23,1,.32,1)}
+  .menu{
     --field:#fff;--text:#1b1b1b;--muted:#636363;--line:#dcdcdc;--hover:#e5f1fb;--down:#cce4f7;
-    --accent:#0078d4;--accent-hot:#1779c3;--accent-down:#006cbe;--ease-out:cubic-bezier(.23,1,.32,1)}
-  @media (prefers-color-scheme:dark){.btn,.menu{
+    --accent:#0078d4}
+  @media (prefers-color-scheme:dark){.menu{
     --field:#2b2b2b;--text:#f0f0f0;--muted:#b0b0b0;--line:#3d3d3d;--hover:#333b44;--down:#19344f;
-    --accent:#2f70b9;--accent-hot:#4378b2;--accent-down:#25598f}}
-  /* Over any picture: the accent with a pale edge reads on light and dark video alike. */
-  .btn{position:fixed;display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px 0 8px;border:1px solid rgba(255,255,255,.35);
-    border-radius:6px;background:var(--accent);color:#fff;font-size:13px;font-weight:600;cursor:pointer;
-    box-shadow:0 2px 8px rgba(0,0,0,.35);white-space:nowrap;line-height:1;user-select:none;
+    --accent:#4f9be8}}
+  /* The app's own icon and nothing else. Its pale edge keeps it readable on a dark picture. */
+  .btn{position:fixed;width:34px;height:34px;border-radius:8px;cursor:pointer;user-select:none;
+    box-shadow:0 0 0 1px rgba(255,255,255,.3),0 2px 8px rgba(0,0,0,.35);
     visibility:hidden;opacity:0;pointer-events:none;
-    transition:opacity 150ms var(--ease-out),visibility 0s 150ms,transform 160ms var(--ease-out),background-color 120ms ease}
+    transition:opacity 150ms var(--ease-out),visibility 0s 150ms,transform 160ms var(--ease-out),box-shadow 120ms ease}
   .btn.on{visibility:visible;opacity:1;pointer-events:auto;transition-delay:0s}
-  .btn:active{transform:scale(.97);background:var(--accent-down)}
-  .btn svg{width:15px;height:15px;flex:none}
-  .count{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:rgba(0,0,0,.3);font-size:11px;font-variant-numeric:tabular-nums;
-    display:inline-flex;align-items:center;justify-content:center}
-  .count:empty{display:none}
+  .btn:active{transform:scale(.95)}
+  .btn svg{display:block;width:100%;height:100%}
+  /* What happened after a click: beside the icon for a moment. */
+  .note{position:fixed;display:flex;align-items:center;height:34px;max-width:min(320px,calc(100vw - 60px));padding:0 12px;border-radius:8px;
+    background:#0b1f17;color:#fff;font-size:13px;box-shadow:0 0 0 1px rgba(255,255,255,.3),0 2px 8px rgba(0,0,0,.35);
+    visibility:hidden;opacity:0;pointer-events:none;transform:translateX(4px);
+    transition:opacity 120ms var(--ease-out),transform 120ms var(--ease-out),visibility 0s 120ms}
+  .note.on{visibility:visible;opacity:1;transform:none;transition-duration:180ms,180ms,0s;transition-delay:0s}
+  .note span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   /* Grows out of the button: from its top right corner. Leaves faster than it comes. */
   .menu{position:fixed;width:360px;max-width:calc(100vw - 16px);overflow:auto;border-radius:6px;background:var(--field);color:var(--text);
     border:1px solid var(--line);box-shadow:0 8px 24px rgba(0,0,0,.28);padding:4px;font-size:13px;
     visibility:hidden;opacity:0;pointer-events:none;transform:scale(.97);transform-origin:top right;
     transition:opacity 100ms var(--ease-out),transform 100ms var(--ease-out),visibility 0s 100ms}
   .menu.on{visibility:visible;opacity:1;pointer-events:auto;transform:none;transition-duration:150ms,150ms,0s;transition-delay:0s}
-  .group{padding:8px 8px 2px;font-size:12px;font-weight:600;display:flex;justify-content:space-between;gap:8px}
-  .group .meta{font-weight:400;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .group{padding:8px 8px 6px;font-size:13px;font-weight:600;display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+  .group .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .group .meta{flex:none;max-width:45%;font-size:12px;font-weight:400;color:var(--muted);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .item{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:32px;padding:6px 8px;border-radius:4px;cursor:pointer}
   .item:active{background:var(--down)}
   .item.best .label{font-weight:600}
@@ -246,21 +276,22 @@
   .detail{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .sep{height:1px;background:var(--line);margin:4px 8px}
   .muted{padding:8px;color:var(--muted);line-height:1.4}
-  .title{padding:0 8px 6px;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
   .item:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
   @media (hover:hover) and (pointer:fine){
-    .btn:hover:not(:active){background:var(--accent-hot)}
+    .btn:hover{box-shadow:0 0 0 1.5px rgba(255,255,255,.85),0 2px 10px rgba(0,0,0,.45)}
     .item:hover:not(.disabled,:active){background:var(--hover)}
   }
   @media (prefers-reduced-motion:reduce){
-    .btn:active,.menu{transform:none}
+    .btn:active,.menu,.note{transform:none}
   }
 </style>
-<div class="btn" part="button" role="button" tabindex="0" aria-haspopup="menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m6.5 10 5.5 5.5 5.5-5.5"/><path d="M5 20h14"/></svg><span class="text">Download</span><span class="count"></span></div>
+<div class="btn" part="button" role="button" tabindex="0" aria-haspopup="menu" aria-label="Download with Media Downloader" title="Download with Media Downloader">${LOGO}</div>
+<div class="note" role="status"><span></span></div>
 <div class="menu" role="menu"></div>`;
     button = root.querySelector(".btn");
     menu = root.querySelector(".menu");
+    note = root.querySelector(".note");
     for (const type of ["pointerdown", "mousedown", "mouseup", "click", "dblclick", "contextmenu", "touchstart"]) {
       host.addEventListener(type, e => e.stopPropagation());
     }
@@ -271,7 +302,6 @@
       if (!on || (e.key !== "Enter" && e.key !== " ")) return;
       e.preventDefault(); e.stopPropagation(); on.click();
     });
-    setCount(count);
     mount();
   }
 
@@ -285,16 +315,20 @@
     if (!target || !qualifies(target)) return false;
     const r = target.getBoundingClientRect();
     const vw = document.documentElement.clientWidth || innerWidth;
-    const bw = button.offsetWidth || 110;
+    const bw = 34;
     const left = Math.max(4, Math.min(r.right - bw - 10, vw - bw - 4));
     const top = Math.max(4, r.top + 10);
     button.style.left = left + "px";
     button.style.top = top + "px";
+    // Beside the icon, or beside it on the other side of a narrow player.
+    const nw = note.offsetWidth;
+    note.style.left = (left - nw - 8 >= 4 ? left - nw - 8 : Math.min(left + bw + 8, Math.max(4, vw - nw - 4))) + "px";
+    note.style.top = top + "px";
     if (menuOpen) {
       const mw = Math.min(360, vw - 16);
       menu.style.left = Math.max(8, Math.min(left + bw - mw, vw - mw - 8)) + "px";
-      menu.style.top = (top + 36) + "px";
-      menu.style.maxHeight = Math.max(160, innerHeight - top - 52) + "px";
+      menu.style.top = (top + 40) + "px";
+      menu.style.maxHeight = Math.max(160, innerHeight - top - 56) + "px";
     }
     return true;
   }
@@ -311,7 +345,7 @@
   }
 
   function hide() {
-    if (button) button.classList.remove("on");
+    if (button) { button.classList.remove("on"); note.classList.remove("on"); }
     closeMenu();
     clearInterval(timer); timer = 0; target = null;
   }
@@ -328,15 +362,18 @@
 
   function setCount(n) {
     count = n || 0;
-    if (root) root.querySelector(".count").textContent = count ? String(count) : "";
   }
 
+  let noteTimer = 0;
   function flash(text, ms) {
     if (!button) return;
-    const label = root.querySelector(".text");
-    label.textContent = text;
-    shownUntil = Date.now() + (ms || 2600);
-    setTimeout(() => { label.textContent = "Download"; }, ms || 2600);
+    clearTimeout(noteTimer);
+    note.firstChild.textContent = text;
+    note.title = text;
+    note.classList.add("on");
+    shownUntil = Date.now() + ms;
+    if (target) place();
+    noteTimer = setTimeout(() => note.classList.remove("on"), ms - 200);
   }
 
   function row(cls, label, detail) {
@@ -352,17 +389,18 @@
 
   async function send(message) {
     closeMenu();
-    flash("Sending…", 8000);
+    flash("Sending…", 15000);
     const result = await ask(message);
-    flash(result && result.ok ? "✓ Sent to Media Downloader" : ((result && result.error) || "Could not send"), 3500);
+    if (result && result.ok) flash("✓ Sent", 2000);
+    else flash((result && result.error) || "Could not send. Reload the page and try again.", 5000);
   }
 
   let renderSeq = 0;
 
-  function groupHead(label, metaText, current) {
+  function groupHead(label, metaText) {
     const head = document.createElement("div");
-    head.className = "group" + (current ? " now" : "");
-    const name = document.createElement("span"); name.textContent = label;
+    head.className = "group";
+    const name = document.createElement("span"); name.className = "name"; name.textContent = label;
     const meta = document.createElement("span"); meta.className = "meta"; meta.textContent = metaText || "";
     head.append(name, meta);
     return head;
@@ -471,6 +509,107 @@
       ...list.map(q => ({...base, url: q.url, quality: q.height + "p", label: q.height + "p", detail: ""}))];
   }
 
+  // ---------------------------------------------------------------- qualities without playing
+  // Some players ask for the video's playlist only once it plays, and some playlists written in
+  // the page can't be read as they are. When the menu opens on such a video, the qualities are
+  // looked for: the playlist again, then the app reads the page, then the player is started
+  // muted for a moment, stopped as soon as its playlist is caught, and put back as it was.
+  let finding = null;   // {target, page, done, stopped, analysis}
+
+  const usable = g => !g.drm && !g.items.every(i => i.disabled);
+  const everyQuality = groups => groups.some(g => g.master && usable(g));
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  // The best of what was caught: every quality, then what could be read, then the rest.
+  function bestStream(groups) {
+    return groups.find(g => usable(g) && g.master) || groups.find(g => usable(g) && (g.kind !== "hls" || g.read))
+      || groups.find(usable) || groups[0] || null;
+  }
+  // Nothing yet, a playlist that couldn't be read, or one the player hasn't asked for itself.
+  function unsure(stream) {
+    return !stream || (!stream.drm && stream.kind === "hls" && !stream.master && (!stream.read || stream.inPage));
+  }
+
+  async function findQualities(url) {
+    const job = finding = {target, page: location.href, done: false, stopped: false, analysis: null};
+    try {
+      const data = await ask({type: "md-reread"});
+      if (job.stopped || everyQuality((data && data.groups) || [])) return;
+      let app = null;
+      const analysis = ask({type: "md-analyze", url, pageUrl: location.href}).then(r => { app = r; });
+      const appFound = () => !!(app && app.ok && (app.qualities || []).length);
+      await Promise.race([analysis, wait(3000)]);
+      if (job.stopped || appFound()) return;
+      await playForAMoment(job, appFound);
+    } finally {
+      job.done = true;
+      if (menuOpen && finding === job && !job.stopped) renderMenu();
+    }
+  }
+
+  const PLAY_BUTTONS = [".jw-icon-display", ".jw-display-icon-container", ".vjs-big-play-button", ".plyr__control--overlaid",
+    ".art-control-play", ".play-button", ".play-btn", "[class*=big-play i]", "[class*=play-button i]", "button[aria-label*=play i]"];
+
+  async function playForAMoment(job, appFound) {
+    const video = job.target;
+    if (!video || video.tagName !== "VIDEO" || !video.isConnected || !video.paused) return;
+    const before = new Map([[video, {muted: video.muted, time: video.currentTime}]]);
+    // Every video the player starts meanwhile stays silent (it may swap in a new element).
+    const quiet = e => {
+      const el = e.target;
+      if (!(el instanceof HTMLMediaElement)) return;
+      if (!before.has(el)) before.set(el, {muted: el.muted, time: 0});
+      if (!el.muted) el.muted = true;
+    };
+    // The user takes over (presses play, seeks): the video is theirs from then on.
+    let theirs = false;
+    const took = e => {
+      if (!e.isTrusted || e.composedPath().includes(host)) return;
+      const r = video.getBoundingClientRect();
+      if (e.type === "keydown" ? e.key === " " || e.key === "k"
+        : e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) theirs = true;
+    };
+    for (const type of ["play", "playing", "volumechange"]) document.addEventListener(type, quiet, true);
+    for (const type of ["pointerdown", "keydown"]) document.addEventListener(type, took, true);
+    try {
+      video.muted = true;
+      try { Promise.resolve(video.play()).catch(() => {}); } catch (e) {}
+      const started = Date.now();
+      let clicked = false, caughtAt = 0;
+      while (Date.now() - started < 9000) {
+        await wait(300);
+        if (job.stopped || theirs || appFound()) return;
+        const data = await ask({type: "md-menu"});
+        const groups = (data && data.groups) || [];
+        if (everyQuality(groups)) return;
+        // One quality only: the playlist of all of them may still follow.
+        if (groups.some(g => usable(g) && !g.inPage && (g.kind !== "hls" || g.read))) {
+          caughtAt = caughtAt || Date.now();
+          if (Date.now() - caughtAt > 2000) return;
+        } else if (!clicked && Date.now() - started > 1500) {
+          // This player starts only from its own button.
+          clicked = true;
+          for (let box = video.parentElement, i = 0; box && i < 5; box = box.parentElement, i++) {
+            const el = box.querySelector(PLAY_BUTTONS.join(","));
+            if (el) { try { el.click(); } catch (e) {} break; }
+          }
+        }
+      }
+    } finally {
+      for (const type of ["play", "playing", "volumechange"]) document.removeEventListener(type, quiet, true);
+      for (const type of ["pointerdown", "keydown"]) document.removeEventListener(type, took, true);
+      for (const [el, was] of before) {
+        try {
+          if (!theirs) {
+            el.pause();
+            if (el.currentTime !== was.time && el.readyState > 0) el.currentTime = was.time;
+          }
+          el.muted = was.muted;
+        } catch (e) {}
+      }
+    }
+  }
+
   // One list for the video: the stream the player already loaded is shown at once (like
   // IDM/NDM); on video sites the app also reads the video's own link and its list replaces
   // the captured one only when it offers a higher quality. A failed lookup is shown only
@@ -484,7 +623,7 @@
     const video = videoLink(target);
     // In a feed the captured streams may belong to another post: use them on the video's own page.
     const ownPage = !video.known || video.url === location.href.split("#")[0];
-    const stream = ownPage && !pageOnly() ? (groups.find(g => !g.drm && g.master) || groups.find(g => !g.drm) || groups[0] || null) : null;
+    const stream = ownPage && !pageOnly() ? bestStream(groups) : null;
     // Instagram / Facebook: a video opened over the feed or from a chat plays from a blob: and
     // the link found near it may be another post's. The tracks the browser is playing now are
     // this video: they are offered first, and a failed lookup no longer hides them.
@@ -504,19 +643,27 @@
       items = [{url: src, referer: location.href, quality: "Best available", best: true, mode: audio ? "Audio" : "",
         label: (audio ? "Audio" : "Video") + " file", detail: ""}];
     }
+    const inChat = (chatPage() && video.url === location.href.split("#")[0]) || (playing && !video.known);
+    // Not a site the app knows, and not all is known yet: look (see findQualities), once.
+    if (finding && (finding.target !== target || finding.page !== location.href)) { finding.stopped = true; finding = null; }
+    const direct = items.length && !stream;   // the player's own file: nothing more to find
+    const look = !video.known && !inChat && !direct && target && target.tagName === "VIDEO" && unsure(stream);
+    if (look && !finding) findQualities(video.url);
+    const searching = look && finding && !finding.done;
+    if (stream && !stream.master && stream.kind === "hls" && items[0] && !heightOf(items[0].label) && target && target.videoHeight) {
+      items[0] = {...items[0], label: items[0].label + " · " + target.videoHeight + "p"};
+    }
     let host = "";
     try { host = new URL(video.url).hostname.replace(/^www\./, ""); } catch (e) {}
-    menu.appendChild(groupHead("Download", host, true));
-    const titleRow = document.createElement("div");
-    titleRow.className = "title";
-    menu.appendChild(titleRow);
+    const head = groupHead("", "");
+    menu.appendChild(head);
     const body = document.createElement("div");
     menu.appendChild(body);
     let shownTitle = pageTitle() || goodTitle(stream && stream.title);
     const setTitle = (title, duration) => {
       if (title) shownTitle = title;
-      titleRow.textContent = (shownTitle || location.hostname) + (duration ? "  ·  " + fmtLength(duration) : "");
-      titleRow.title = shownTitle;
+      head.firstChild.textContent = head.title = shownTitle || host || location.hostname;
+      head.lastChild.textContent = [shownTitle ? host : "", fmtLength(duration)].filter(Boolean).join(" · ");
     };
     setTitle("", stream && stream.duration);
 
@@ -574,16 +721,20 @@
       anyway.addEventListener("click", () => send({type: "md-send", item: {url: video.url, referer: location.href,
         pageUrl: video.url, quality: "Best available", title: shownTitle}}));
       body.appendChild(anyway);
-      if (metaSite && blobSrc) body.appendChild(row("disabled", "Or play the video for a moment", "then click Download again: the video playing is caught"));
+      if (metaSite && blobSrc) body.appendChild(row("disabled", "Or play the video for a moment", "then click the icon again: the video playing is caught"));
       place();
     }
 
-    if (items.length) showItems(items);
-    const inChat = (chatPage() && video.url === location.href.split("#")[0]) || (playing && !video.known);
-    if (inChat && !items.length) {
+    if (items.length && !(searching && !stream.read)) showItems(items);
+    if (searching) {
+      const more = document.createElement("div");
+      more.className = "muted";
+      more.textContent = items.length && stream.read ? "Looking for more qualities…" : "Finding qualities…";
+      body.appendChild(more);
+    } else if (inChat && !items.length) {
       body.textContent = "";
-      body.appendChild(row("disabled", "Play the video for a moment", "then click Download again: chat videos are caught while they play"));
-    } else if (!inChat && !local && (video.known || !items.length)) lookUp(!items.length);
+      body.appendChild(row("disabled", "Play the video for a moment", "then click the icon again: chat videos are caught while they play"));
+    } else if (!inChat && !local && (video.known || !items.length || look)) lookUp(!items.length);
     menu.appendChild(sep());
     const page = row("foot", "Send page link instead", "app finds the best quality");
     page.addEventListener("click", () => send({type: "md-send-page"}));
@@ -606,6 +757,8 @@
 
   function closeMenu() {
     menuOpen = false;
+    if (finding && !finding.done) finding.stopped = true;
+    finding = null;
     if (menu) menu.classList.remove("on");
     shownUntil = Date.now() + 1200;
   }
@@ -624,7 +777,9 @@
   }
 
   async function start() {
-    const state = await ask({type: "md-hello"});
+    let state = await ask({type: "md-hello"});
+    // No answer at all: the browser has only just started and the extension is still loading.
+    for (let i = 0; !state && i < 5; i++) { await wait(500 * (i + 1)); state = await ask({type: "md-hello"}); }
     enabled = !!(state && state.enabled);
     if (!enabled) { hide(); return; }
     collect();

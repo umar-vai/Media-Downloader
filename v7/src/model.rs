@@ -110,6 +110,44 @@ impl Item {
     }
 }
 
+/// What tells whether two downloads are of the same thing.
+pub struct Same<'a> {
+    pub url: &'a str,
+    pub page_url: &'a str,
+    pub kind: &'a Kind,
+    pub mode: &'a str,
+    pub name: &'a str,
+}
+
+impl Same<'_> {
+    /// The page a video is on: its own link when that is a page (a link pasted into Add URL).
+    fn page(&self) -> &str {
+        let page = if self.page_url.is_empty() && *self.kind == Kind::Video { self.url } else { self.page_url };
+        page.split('#').next().unwrap_or("")
+    }
+
+    pub fn is(&self, other: &Same) -> bool {
+        if self.url == other.url {
+            return true;
+        }
+        let page = self.page();
+        if page.is_empty() || page != other.page() {
+            return false;
+        }
+        // A stream's address changes each time the page is opened: the page tells.
+        let paged = |k: &Kind| matches!(k, Kind::Hls | Kind::Video);
+        if paged(self.kind) && paged(other.kind) {
+            return self.mode == other.mode;
+        }
+        // Many files (or a chat's many videos) can be on one page: the same address but for its
+        // signature, and for a file the same name too ("get.php?id=1" and "?id=2" are two files).
+        let bare = |u: &str| u.split(['?', '#']).next().unwrap_or("").to_string();
+        self.kind == other.kind
+            && bare(self.url) == bare(other.url)
+            && (*self.kind == Kind::Pair || self.name.to_lowercase() == other.name.to_lowercase())
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 pub struct List {
     pub next_id: u64,
@@ -176,10 +214,78 @@ impl List {
             .map(|i| i.id)
     }
 
+    /// A download of the same thing that isn't finished: running, waiting, stopped, or (when
+    /// `retrying` says so) failed and about to start again by itself. One that failed for good
+    /// is left out: sending it again from the browser is how it gets a fresh link.
+    pub fn find_unfinished(&self, new: &Same, retrying: impl Fn(u64) -> bool) -> Option<u64> {
+        self.items
+            .iter()
+            .filter(|i| match i.status {
+                Status::Complete => false,
+                Status::Failed => retrying(i.id),
+                _ => true,
+            })
+            .find(|i| Same { url: &i.url, page_url: &i.page_url, kind: &i.kind, mode: &i.mode, name: &i.name }.is(new))
+            .map(|i| i.id)
+    }
+
     /// A path another download in the list will write.
     pub fn takes(&self, path: &std::path::Path) -> bool {
         self.items
             .iter()
             .any(|i| i.status != Status::Complete && i.path() == path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(url: &str, page: &str, kind: Kind, status: Status) -> Item {
+        Item { url: url.into(), page_url: page.into(), kind, status, mode: "Video".into(), name: "a.mp4".into(), ..Default::default() }
+    }
+
+    fn found(item: Item, url: &str, page: &str, kind: Kind, mode: &str, name: &str, retrying: bool) -> bool {
+        let mut l = List { next_id: 1, items: vec![] };
+        l.add(item);
+        l.find_unfinished(&Same { url, page_url: page, kind: &kind, mode, name }, |_| retrying).is_some()
+    }
+
+    #[test]
+    fn the_same_link_is_found_until_it_is_finished() {
+        for (status, retrying, want) in [
+            (Status::Downloading, false, true),
+            (Status::Queued, false, true),
+            (Status::Paused, false, true),
+            (Status::Failed, true, true),
+            (Status::Failed, false, false),
+            (Status::Complete, false, false),
+        ] {
+            let i = item("https://x/a.zip", "", Kind::File, status);
+            assert_eq!(found(i, "https://x/a.zip", "", Kind::File, "Video", "a.zip", retrying), want, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn a_stream_with_a_new_signature_is_the_same_video() {
+        let i = || item("https://cdn/m.m3u8?t=1", "https://site/ep-1#x", Kind::Hls, Status::Downloading);
+        assert!(found(i(), "https://cdn/m.m3u8?t=2", "https://site/ep-1", Kind::Hls, "Video", "b", false));
+        // The page itself, sent from the browser or pasted into Add URL.
+        assert!(found(i(), "https://site/ep-1", "", Kind::Video, "Video", "b", false));
+        // Its sound alone is another file, and another episode another video.
+        assert!(!found(i(), "https://cdn/m.m3u8?t=2", "https://site/ep-1", Kind::Hls, "Audio", "b", false));
+        assert!(!found(i(), "https://cdn/n.m3u8", "https://site/ep-2", Kind::Hls, "Video", "b", false));
+    }
+
+    #[test]
+    fn files_and_chat_videos_of_one_page_are_not_mixed_up() {
+        let i = || item("https://x/get.php?id=1", "https://x/list", Kind::File, Status::Downloading);
+        assert!(!found(i(), "https://x/get.php?id=2", "https://x/list", Kind::File, "Video", "b.mp4", false));
+        assert!(found(i(), "https://x/get.php?id=1&t=9", "https://x/list", Kind::File, "Video", "A.mp4", false));
+        let p = || item("https://fb/v1.mp4?sig=1", "https://chat/t/1", Kind::Pair, Status::Downloading);
+        assert!(found(p(), "https://fb/v1.mp4?sig=2", "https://chat/t/1", Kind::Pair, "Video", "z", false));
+        assert!(!found(p(), "https://fb/v2.mp4?sig=2", "https://chat/t/1", Kind::Pair, "Video", "z", false));
+        // Nothing known about the page: only the same link counts.
+        assert!(!found(item("https://x/1", "", Kind::File, Status::Paused), "https://x/2", "", Kind::File, "Video", "a.mp4", false));
     }
 }
