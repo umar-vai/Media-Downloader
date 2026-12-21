@@ -56,6 +56,11 @@ pub struct FileInfo {
 const W: f32 = 540.0;
 
 impl FileInfo {
+    /// Its window (see `dialogs::raise`).
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
     pub fn new(nd: NewDownload, folder: std::path::PathBuf, nth: usize, s: &Settings, show_complete: bool, ext: String) -> Self {
         let host = settings::host_of(if nd.page_url.is_empty() { &nd.url } else { &nd.page_url });
         let saved = |k: &str| s.capture_dirs.get(k).is_some_and(|f| std::path::Path::new(f) == folder);

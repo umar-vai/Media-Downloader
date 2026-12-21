@@ -920,7 +920,7 @@ fn nothing(app: &mut App, ui: &mut Ui, rc: Rect) {
     let (icon, title, line, go) = if !q.is_empty() {
         (Icon::All, format!("No matches for \"{}\"", q.chars().take(40).collect::<String>()), "Try another name or address.", "Clear search")
     } else if app.list.items.is_empty() {
-        (Icon::AddUrl, "No downloads yet".to_string(), "Paste a link, or use the Download button on a video in your browser.", "Add URL")
+        (Icon::AddUrl, "No downloads yet".to_string(), "Paste a link, or click the app's icon on a video in your browser.", "Add URL")
     } else {
         let (icon, what) = match app.main.filter {
             Filter::Type(Category::Other) => (Icon::General, "other files".to_string()),

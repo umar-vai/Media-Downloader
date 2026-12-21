@@ -1,7 +1,7 @@
 [package]
 name = "mediadownloader"
 description = "Media Downloader 7.5: a small, fast download manager (Rust)"
-version = "7.5.0"
+version = "7.5.5"
 edition = "2024"
 license = "GPL-3.0-or-later"
 authors = ["Md Omar Faruk"]

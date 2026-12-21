@@ -2,10 +2,13 @@
 
 use crate::app::NewDownload;
 use crate::dialogs::{self, Outcome};
+use crate::model::{Item, Status};
 use crate::winui::{self, ButtonKind, r};
 
 pub enum Kind {
     Redownload { nd: Box<NewDownload>, existing: u64 },
+    /// The same thing is downloading now (or waits in the list, unfinished).
+    Running { nd: Box<NewDownload>, existing: u64 },
     Delete { ids: Vec<u64> },
     Quit,
     Info,
@@ -32,6 +35,44 @@ impl Ask {
             format!("\"{name}\" was downloaded before.\nDownload it again?"),
             vec!["Download again", "Open the file", "Cancel"],
         )
+    }
+
+    pub fn running(nd: NewDownload, item: &Item) -> Self {
+        let mut a = Ask::new(
+            Kind::Running { nd: Box::new(nd), existing: item.id },
+            "",
+            String::new(),
+            vec!["", "Download again", "Cancel"],
+        );
+        a.follow(item);
+        a
+    }
+
+    /// Which unfinished download this question is about.
+    pub fn about(&self) -> Option<u64> {
+        match self.kind {
+            Kind::Running { existing, .. } => Some(existing),
+            _ => None,
+        }
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// The download goes on while its question is open: the words keep up with it.
+    pub fn follow(&mut self, item: &Item) {
+        let done = item.fraction().filter(|f| *f > 0.0).map(|f| format!(" ({}% done)", (f * 100.0) as u32)).unwrap_or_default();
+        let (title, state, first) = match item.status {
+            Status::Downloading => ("Already downloading", format!("This file is downloading now{done}."), "Show download"),
+            Status::Queued => ("Already in the list", format!("This file is waiting to download{done}."), "Show download"),
+            Status::Paused => ("Already in the list", format!("This file is in the list, stopped{done}."), "Resume"),
+            Status::Failed => ("Already in the list", "This file had a problem and will be tried again soon.".into(), "Show download"),
+            Status::Complete => ("Already downloaded", "This file has just finished downloading.".into(), "Open the file"),
+        };
+        self.title = title.into();
+        self.text = format!("{state}\n\"{}\"\nDownload again saves a second copy.", item.name);
+        self.buttons[0] = first;
     }
 
     pub fn delete(ids: Vec<u64>, any_done: bool) -> Self {

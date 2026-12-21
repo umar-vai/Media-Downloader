@@ -462,7 +462,7 @@ async function readPlaylist(url, tabId, ctx) {
   try {
     try {
       const text = await withPlayerHeaders(url, ctx, async () => {
-        const r = await fetch(url, {credentials: "include", cache: "no-store"});
+        const r = await fetch(url, {credentials: "include", cache: "no-store", signal: AbortSignal.timeout(8000)});
         return r.ok ? await r.text() : "";
       });
       if (text && text.includes("#EXTM3U")) return text;
@@ -480,11 +480,33 @@ async function readPlaylist(url, tabId, ctx) {
   }
 }
 
-async function inspectHls(tabId, stream) {
+// One read at a time for each stream; a second caller waits for the first.
+const inspecting = new Map(); // stream id -> promise
+function inspectHls(tabId, stream) {
+  let run = inspecting.get(stream.id);
+  if (!run) {
+    run = readHls(tabId, stream).catch(() => {}).finally(() => inspecting.delete(stream.id));
+    inspecting.set(stream.id, run);
+  }
+  return run;
+}
+
+// The menu was opened: streams whose playlist could not be read before are read again.
+async function rereadStreams(tabId) {
+  const state = await tabState(tabId);
+  const unread = currentStreams(state).filter(s => s.kind === "hls" && !s.read);
+  await Promise.race([
+    Promise.all(unread.map(s => inspectHls(tabId, s))),
+    new Promise(resolve => setTimeout(resolve, 5000)),
+  ]);
+}
+
+async function readHls(tabId, stream) {
   const text = await readPlaylist(stream.url, tabId, stream);
   const state = tabs.get(tabId);
   if (!text || !state) return;
   const parsed = parsePlaylist(text, stream.url);
+  stream.read = true;
   if (parsed.master) {
     const byHeight = new Map();
     for (const v of parsed.variants) {
@@ -531,7 +553,16 @@ async function register(details, info, captured) {
   const existing = state.streams.find(s => s.url === url);
   if (existing) {
     // The player loaded this source again (e.g. switched back from Dub to Sub): make it current.
-    if (existing.gen !== state.gen) { existing.gen = ++state.gen; persist(tabId); announce(tabId); }
+    const first = !!(existing.inPage && !info.inPage);
+    if (first) {
+      // Found in the page before, now asked for by the player: its own headers are the right ones.
+      existing.inPage = false;
+      if (captured.referer) existing.referer = captured.referer;
+      if (captured.origin) existing.headers.Origin = captured.origin;
+      if (captured["user-agent"]) existing.headers["User-Agent"] = captured["user-agent"];
+    }
+    if (existing.gen !== state.gen || first) { existing.gen = ++state.gen; persist(tabId); announce(tabId); }
+    if (existing.kind === "hls" && !existing.read) inspectHls(tabId, existing);
     return;
   }
   const frameUrl = details.documentUrl || details.frameUrl || "";
@@ -544,7 +575,7 @@ async function register(details, info, captured) {
     url, kind: info.kind, ext: info.ext, size: info.size || 0, audio: !!info.audio,
     frameId: details.frameId || 0, referer, headers, pageUrl,
     title: cleanTitle(tab && tab.title), time: Date.now(), gen: ++state.gen,
-    master: false, variants: [], duration: 0, drm: false,
+    master: false, variants: [], duration: 0, drm: false, read: false, inPage: !!info.inPage,
   };
   state.streams.push(stream);
   if (state.streams.length > MAX_STREAMS) state.streams.sort((a, b) => b.gen - a.gen).splice(MAX_STREAMS);
@@ -559,6 +590,7 @@ function foundInPage(tab, sender, url) {
   if (!ext) return;
   const info = ext === "m3u8" ? {kind: "hls", ext} : ext === "mpd" ? {kind: "dash", ext}
     : {kind: "file", ext, size: 0, audio: /^(m4a|mp3|ogg|oga|opus|flac|wav)$/.test(ext)};
+  info.inPage = true;
   const frameUrl = sender.url || tab.url || "";
   let origin = "";
   try { origin = new URL(frameUrl).origin; } catch (e) {}
@@ -701,6 +733,15 @@ function fmtSize(bytes) {
   return bytes >= 1 << 30 ? (bytes / (1 << 30)).toFixed(2) + " GB" : Math.max(1, Math.round(bytes / (1 << 20))) + " MB";
 }
 
+// "/video/720p/index.m3u8", "clip_1080p.m3u8": a playlist of one quality often names it.
+function heightInUrl(url) {
+  let path = "";
+  try { path = new URL(url).pathname; } catch (e) { return 0; }
+  const m = /(?:^|[\/_.-])(\d{3,4})p(?=[\/_.-]|$)/i.exec(path);
+  const h = m ? Number(m[1]) : 0;
+  return h >= 144 && h <= 4320 ? h : 0;
+}
+
 function itemsFor(stream) {
   const base = {referer: stream.referer, headers: stream.headers, title: stream.title, pageUrl: stream.pageUrl};
   if (stream.drm) return [{label: "DRM protected", detail: "This stream is encrypted and cannot be downloaded.", disabled: true}];
@@ -724,7 +765,11 @@ function itemsFor(stream) {
   if (stream.kind === "pair") return [{...base, url: stream.url, audioUrl: stream.audioUrl || "", kind: "pair",
     quality: "Best available", best: true, label: stream.audioUrl ? "Video with sound" : "Video (no sound found yet)",
     detail: stream.audioUrl ? "MP4 · the video playing now" : "Play the video a moment, then try again"}];
-  if (stream.kind === "hls") return [{...base, url: stream.url, quality: "Best available", best: true, label: "HLS stream", detail: "Single-quality stream"}];
+  if (stream.kind === "hls") {
+    const h = heightInUrl(stream.url);
+    return [{...base, url: stream.url, quality: "Best available", best: true, label: "Best quality" + (h ? " · " + h + "p" : ""),
+      detail: stream.read ? "The only quality of this stream" : ""}];
+  }
   if (stream.kind === "dash") return [{...base, url: stream.url, quality: "Best available", best: true, label: "DASH stream · best quality", detail: ""}];
   return [{...base, url: stream.url, quality: "Best available", best: true, mode: stream.audio ? "Audio" : "",
     label: (stream.ext || "media").toUpperCase() + " file", detail: fmtSize(stream.size)}];
@@ -752,7 +797,8 @@ async function menuFor(tabId) {
     const top = (stream.variants || [])[0];
     return {id: stream.id, label, meta, current: label === "Now playing", items: itemsFor(stream),
       duration: stream.duration || 0, title: stream.title || "", drm: !!stream.drm,
-      height: (top && top.height) || 0, master: !!stream.master, kind: stream.kind};
+      height: (top && top.height) || 0, master: !!stream.master, kind: stream.kind,
+      read: !!stream.read, inPage: !!stream.inPage};
   });
   return {groups};
 }
@@ -880,6 +926,7 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg.type === "md-menu") { menuFor(tabId).then(sendResponse); return true; }
+  if (msg.type === "md-reread") { rereadStreams(tabId).then(() => menuFor(tabId)).then(sendResponse); return true; }
   if (msg.type === "md-analyze") {
     if (!/^https?:/i.test(msg.url || "")) { sendResponse({ok: false, error: "No link for this video."}); return; }
     analyzeVideo(msg.url, msg.pageUrl || (tab && tab.url) || "", !!msg.prefetch).then(async result => {

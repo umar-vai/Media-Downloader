@@ -36,7 +36,7 @@ impl BrowserHelp {
             }
             y += 34.0;
             for line in [
-                "Then a Download button shows on videos on every site (Instagram chats too),",
+                "Then this app's icon shows on videos on every site (Instagram chats too),",
                 "the right-click menu has \"Download with Media Downloader\", and file links",
                 "(zip, exe, pdf...) come here instead of the browser's own downloads.",
             ] {
