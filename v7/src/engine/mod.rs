@@ -132,6 +132,16 @@ pub fn start(req: Request, wake: impl Fn() + Send + Sync + 'static) -> Job {
     std::thread::spawn(move || {
         let result = match req.item.kind {
             Kind::File => http::download(&req, &live, &stop),
+            // The stream's many pieces use its link up at such a site (it then hangs); the page
+            // has the same video as one file.
+            Kind::Hls if counts_addresses(&page_of(&req.item)) => {
+                let mut page = req.clone();
+                page.item.url = page_of(&req.item);
+                page.item.fallback_url.clear();
+                // An older version's pieces of the stream: of no use now.
+                let _ = std::fs::remove_dir_all(req.item.folder.join(format!(".{}.mdhls", req.item.id)));
+                from_page(&page, &live, &stop)
+            }
             Kind::Hls => match hls::download(&req, &live, &stop) {
                 Err(e) if e.starts_with(hls::USE_YTDLP) && !stop.load(Ordering::SeqCst) => {
                     ytdlp::download(&req, &live, &stop)
@@ -149,6 +159,7 @@ pub fn start(req: Request, wake: impl Fn() + Send + Sync + 'static) -> Job {
                 }
                 other => other,
             },
+            Kind::Video if counts_addresses(&req.item.url) => from_page(&req, &live, &stop),
             Kind::Video => ytdlp::download(&req, &live, &stop),
             Kind::Pair => pair::download(&req, &live, &stop),
         };
@@ -178,6 +189,88 @@ pub fn start(req: Request, wake: impl Fn() + Send + Sync + 'static) -> Job {
 
 pub const STOPPED: &str = "Stopped";
 
+/// Sites that stop a video's link once it was asked for from several addresses (a proxy or a
+/// provider that sends each connection out by another one).
+pub fn counts_addresses(url: &str) -> bool {
+    proxy::site_of(url) == "eporner.com"
+}
+
+/// Connections at once to such a site: one link was seen to last for five to seven addresses.
+pub const FEW: u32 = 3;
+
+/// Such a site refused one fresh link after another ("kept refusing": tried again later).
+pub const REFUSED: &str = "The site kept refusing the video's links";
+
+fn start_over(live: &Arc<Mutex<Live>>) {
+    if let Ok(mut l) = live.lock() {
+        l.parts.clear();
+        l.downloaded = 0;
+        l.total = None;
+    }
+}
+
+/// Download a plain file whose links stop working on the way: each time one does, a fresh link
+/// goes on from the parts already here. None when the page has no plain file (yt-dlp's work).
+fn with_fresh_links(
+    mut req: Request,
+    live: &Arc<Mutex<Live>>,
+    stop: &Arc<AtomicBool>,
+    mut link: impl FnMut() -> Result<Option<String>, String>,
+) -> Option<Result<PathBuf, String>> {
+    let got = || live.lock().map(|l| l.downloaded).unwrap_or(0);
+    let rest = |idle: u64| {
+        let until = Instant::now() + Duration::from_millis(idle * if cfg!(test) { 20 } else { 2000 });
+        while Instant::now() < until && !stopped(stop) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let mut idle = 0;
+    loop {
+        if stopped(stop) {
+            return Some(Err(STOPPED.into()));
+        }
+        match link() {
+            Ok(Some(l)) => req.item.url = l,
+            Ok(None) => return None,
+            // What is here already is worth asking a few more times for.
+            Err(e) if got() > 0 && idle < 4 && !stopped(stop) => {
+                crate::util::log(&format!("{}: no fresh link ({e})", req.item.name));
+                idle += 1;
+                rest(idle);
+                continue;
+            }
+            Err(e) => return Some(Err(e)),
+        }
+        let before = got();
+        let e = match http::download(&req, live, stop) {
+            Ok(p) => return Some(Ok(p)),
+            Err(e) => e,
+        };
+        let disk = e.starts_with("Can't ") || e.starts_with("Not enough room");
+        if e == STOPPED || stopped(stop) || disk {
+            return Some(Err(e));
+        }
+        crate::util::log(&format!("{} stopped at {} bytes ({e}): a fresh link", req.item.name, got()));
+        // A link that brought nothing: fewer connections, and not for ever.
+        idle = if got() > before { 0 } else { idle + 1 };
+        if idle >= 5 {
+            return Some(Err(format!("{REFUSED} ({e})")));
+        }
+        if idle > 0 {
+            req.connections = 1;
+        }
+        if let Ok(mut l) = live.lock() {
+            // The same file, by another link: its parts go on.
+            req.item.size = l.total;
+            for p in &mut l.parts {
+                p.active = false;
+            }
+            l.stage = "The site stopped the link: getting a fresh one...".into();
+        }
+        rest(idle);
+    }
+}
+
 /// A video from its page, with fresh links: a plain MP4 (Eporner) is fetched by the app's own
 /// engine over many connections, at full speed; anything else, or when that fails, by yt-dlp.
 fn from_page(page: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) -> Result<PathBuf, String> {
@@ -185,15 +278,22 @@ fn from_page(page: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) ->
         l.stage = "Getting fresh links from the page...".into();
     }
     if page.item.mode != "Audio" {
-        if let Ok(Some(link)) = ytdlp::direct_link(&page.item, &page.item.url) {
+        if counts_addresses(&page.item.url) {
+            let mut left = page.clone();
+            left.connections = page.connections.clamp(1, FEW);
+            // Parts without their file are an older version's stream pieces, not this file's.
+            if !http::part_path(&page.item.path()).is_file() {
+                start_over(live);
+            }
+            let r = with_fresh_links(left, live, stop, || ytdlp::direct_link(&page.item, &page.item.url, stop));
+            if let Some(r) = r {
+                return r;
+            }
+        } else if let Ok(Some(link)) = ytdlp::direct_link(&page.item, &page.item.url, stop) {
             let mut file = page.clone();
             file.item.url = link;
             // The pieces counted so far were the stream's: this is a new file.
-            if let Ok(mut l) = live.lock() {
-                l.parts.clear();
-                l.downloaded = 0;
-                l.total = None;
-            }
+            start_over(live);
             match http::download(&file, live, stop) {
                 Err(e) if e != STOPPED && !stop.load(Ordering::SeqCst) => {
                     crate::util::log(&format!("download {} failed: {e}; yt-dlp reads the page", file.item.url));
@@ -534,5 +634,111 @@ mod join_tests {
             "never goes back: {seen:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+    use std::io::{Read as _, Write as _};
+    use std::sync::atomic::AtomicUsize;
+
+    const BIG: usize = 9_000_000;
+    fn byte(at: usize) -> u8 {
+        (at / 7 % 251) as u8
+    }
+
+    /// Eporner's way: a link (`/1.mp4`, `/2.mp4`...) serves `lasts` requests, each of at most
+    /// 1.5 MB, then sends everyone to a short stand-in video.
+    fn site(lasts: usize) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let used: Arc<Mutex<std::collections::HashMap<String, usize>>> = Default::default();
+        std::thread::spawn(move || {
+            for c in listener.incoming().flatten() {
+                let used = used.clone();
+                std::thread::spawn(move || {
+                    let mut c = c;
+                    let (mut req, mut b) = (Vec::new(), [0u8; 1]);
+                    while !req.ends_with(b"\r\n\r\n") && c.read(&mut b).unwrap_or(0) == 1 {
+                        req.push(b[0]);
+                    }
+                    let req = String::from_utf8_lossy(&req).to_string();
+                    let path = req.split(' ').nth(1).unwrap_or("").to_string();
+                    let range = req.lines().find_map(|l| l.to_lowercase().strip_prefix("range: bytes=").map(String::from)).unwrap_or("0-".into());
+                    let (from, to) = range.split_once('-').unwrap();
+                    let from: usize = from.parse().unwrap();
+                    let size = if path == "/na.mp4" { 642_497 } else { BIG };
+                    if path != "/na.mp4" {
+                        let mut u = used.lock().unwrap();
+                        let n = u.entry(path).or_default();
+                        *n += 1;
+                        if *n > lasts {
+                            let _ = write!(c, "HTTP/1.1 302 Found\r\nLocation: /na.mp4\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                            return;
+                        }
+                    }
+                    if from >= size {
+                        let _ = write!(c, "HTTP/1.1 416 No\r\nContent-Range: bytes */{size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        return;
+                    }
+                    let end = to.parse::<usize>().unwrap_or(size - 1).min(size - 1);
+                    let _ = write!(c, "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nContent-Range: bytes {from}-{end}/{size}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", end + 1 - from);
+                    let body: Vec<u8> = (from..=end.min(from + 1_500_000)).map(|i| if size == BIG { byte(i) } else { 0xEE }).collect();
+                    let _ = c.write_all(&body);
+                });
+            }
+        });
+        port
+    }
+
+    fn run(lasts: usize, name: &str) -> (Result<PathBuf, String>, usize, PathBuf) {
+        let port = site(lasts);
+        let dir = std::env::temp_dir().join(format!("md-links-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let item = Item { name: "v.mp4".into(), folder: dir.clone(), kind: Kind::Video, ..Default::default() };
+        let live = Arc::new(Mutex::new(Live::default()));
+        let links = AtomicUsize::new(0);
+        let r = with_fresh_links(Request { item, connections: 3 }, &live, &Arc::new(AtomicBool::new(false)), || {
+            Ok(Some(format!("http://127.0.0.1:{port}/{}.mp4", links.fetch_add(1, Ordering::SeqCst) + 1)))
+        });
+        (r.unwrap(), links.load(Ordering::SeqCst), dir)
+    }
+
+    #[test]
+    fn a_link_that_dies_is_followed_by_a_fresh_one_from_the_same_place() {
+        let (r, links, dir) = run(4, "die");
+        let data = std::fs::read(r.unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(links > 1);
+        assert_eq!(data.len(), BIG);
+        assert!(data.iter().enumerate().all(|(i, b)| *b == byte(i)), "every byte is the video's own");
+    }
+
+    #[test]
+    fn a_page_that_fails_midway_does_not_lose_what_is_here() {
+        let port = site(4);
+        let dir = std::env::temp_dir().join(format!("md-links-page-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let item = Item { name: "v.mp4".into(), folder: dir.clone(), kind: Kind::Video, ..Default::default() };
+        let live = Arc::new(Mutex::new(Live::default()));
+        let mut n = 0;
+        let r = with_fresh_links(Request { item, connections: 3 }, &live, &Arc::new(AtomicBool::new(false)), || {
+            n += 1;
+            if n == 2 { Err("Failed to parse JSON".into()) } else { Ok(Some(format!("http://127.0.0.1:{port}/{n}.mp4"))) }
+        });
+        let size = std::fs::metadata(r.unwrap().unwrap()).unwrap().len();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(size, BIG as u64);
+    }
+
+    #[test]
+    fn the_not_available_video_is_never_saved_as_the_video() {
+        let (r, links, dir) = run(0, "dead");
+        let saved = dir.join("v.mp4").exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(r.unwrap_err().starts_with(REFUSED));
+        assert_eq!(links, 5);
+        assert!(!saved);
     }
 }

@@ -1298,8 +1298,8 @@ fn retry_wait(e: &str, try_no: u32) -> Option<Duration> {
     let busy = ["429", "503", "too many requests", "slow down", "kept refusing"].iter().any(|k| l.contains(k));
     let passing = busy
         || [
-            "timed out", "connection failed", "connection broke", "closed the connection", "broke off",
-            "server had a problem", "(http 5", "status code 5", "stalled", "kept failing", "connection reset", "os error 10054",
+            "timed out", "connection aborted", "remotedisconnected", "eof occurred", "failed to parse json", "connection failed", "connection broke", "closed the connection", "broke off",
+            "server had a problem", "(http 5", "http error 5", "status code 5", "stalled", "kept failing", "connection reset", "os error 10054",
             "os error 10060", "dns", "address could not be found", "could not be read", "piece could not be downloaded",
         ]
         .iter()
@@ -1323,6 +1323,9 @@ mod retry_tests {
         assert_eq!(retry_wait(busy, 3), Some(Duration::from_secs(180)));
         assert_eq!(retry_wait(busy, RETRY_FAILED + 1), None);
         assert_eq!(retry_wait("The connection timed out", 2), Some(Duration::from_secs(30)));
+        assert_eq!(retry_wait("Failed to parse JSON (caused by JSONDecodeError(...))", 1), Some(Duration::from_secs(15)));
+        assert_eq!(retry_wait("Unable to download JSON metadata: HTTP Error 502: Bad Gateway", 1), Some(Duration::from_secs(15)));
+        assert_eq!(retry_wait(&format!("{} (x)", engine::REFUSED), 1), Some(Duration::from_secs(60)));
         assert_eq!(retry_wait("The file is no longer on the server (404)", 1), None);
         assert_eq!(retry_wait("A piece could not be downloaded: https://x/a.ts: status code 404", 1), None);
         assert_eq!(retry_wait("Not enough room on the disk: x", 1), None);

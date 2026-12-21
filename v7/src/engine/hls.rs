@@ -392,8 +392,9 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
     let note: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     // Pieces go over connections that give up sooner on a quiet server (it is asked again).
     let piece_agent = super::http::agent_for_pieces(&item.url);
+    let connections = if super::counts_addresses(&item.url) { super::FEW } else { 16 };
     let mut threads = Vec::new();
-    for _ in 0..req.connections.clamp(1, 16) {
+    for _ in 0..req.connections.clamp(1, connections) {
         let (agent, headers, pieces, have, next, finished, piece_bytes, failure, live, stop) = (
             piece_agent.clone(),
             headers.clone(),

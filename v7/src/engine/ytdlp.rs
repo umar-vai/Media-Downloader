@@ -147,7 +147,11 @@ fn pick_thumbnail(v: &serde_json::Value) -> String {
         .unwrap_or_default()
 }
 
-fn run_with_timeout(mut c: std::process::Command, limit: Duration) -> Result<(bool, String, String), String> {
+fn run_with_timeout(c: std::process::Command, limit: Duration) -> Result<(bool, String, String), String> {
+    run_until(c, limit, &AtomicBool::new(false))
+}
+
+fn run_until(mut c: std::process::Command, limit: Duration, stop: &AtomicBool) -> Result<(bool, String, String), String> {
     c.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
     let mut child = c.spawn().map_err(|e| format!("yt-dlp couldn't start: {e}"))?;
     let out = child.stdout.take();
@@ -175,6 +179,10 @@ fn run_with_timeout(mut c: std::process::Command, limit: Duration) -> Result<(bo
             kill_tree(&mut child);
             return Err("Reading the page took too long".into());
         }
+        if stopped(stop) {
+            kill_tree(&mut child);
+            return Err(super::STOPPED.into());
+        }
         std::thread::sleep(Duration::from_millis(50));
     };
     Ok((ok, t_out.join().unwrap_or_default(), t_err.join().unwrap_or_default()))
@@ -198,6 +206,8 @@ pub fn clean_error(stderr: &str) -> String {
         Some((id, msg)) if !id.contains(' ') && id.len() < 40 => msg,
         _ => line,
     };
+    // yt-dlp's own advice to its users is not for this app's.
+    let line = line.split("; please report this issue").next().unwrap_or(line);
     let mut s: String = line.chars().take(300).collect();
     if s.contains("Sign in") || s.contains("login") || s.contains("cookies") {
         s.push_str(" (open the page in your browser while signed in, then click the app's icon on the video)");
@@ -207,18 +217,43 @@ pub fn clean_error(stderr: &str) -> String {
 
 /// The page's video as one plain file link (Eporner's MP4s), for the app's own engine to fetch
 /// over many connections; None when the video comes in pieces or as separate video and sound.
-pub fn direct_link(item: &Item, page: &str) -> Result<Option<String>, String> {
-    match direct_link_once(item, page) {
-        Err(e) if network_hiccup(&e) && super::proxy::avoid(page) => direct_link_once(item, page),
-        other => other,
+pub fn direct_link(item: &Item, page: &str, stop: &AtomicBool) -> Result<Option<String>, String> {
+    let nap = |secs: u64| {
+        let until = std::time::Instant::now() + Duration::from_secs(secs);
+        while std::time::Instant::now() < until && !stopped(stop) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let mut r = direct_link_once(item, page, stop);
+    for wait in [2, 5, 10] {
+        match &r {
+            // The page came, what its player asks for didn't: soon after it usually does.
+            Err(e) if page_hiccup(e) => nap(wait),
+            Err(e) if network_hiccup(e) => {
+                super::proxy::avoid(page);
+                nap(wait);
+            }
+            _ => break,
+        }
+        if stopped(stop) {
+            return Err(super::STOPPED.into());
+        }
+        r = direct_link_once(item, page, stop);
     }
+    r
 }
 
-fn direct_link_once(item: &Item, page: &str) -> Result<Option<String>, String> {
+/// The site answered a page's player with a web page (an error or a check) instead of its data.
+fn page_hiccup(e: &str) -> bool {
+    // Its server overloaded for a moment (HTTP 500 to 504) is the same.
+    e.contains("Failed to parse JSON") || e.contains("HTTP Error 50")
+}
+
+fn direct_link_once(item: &Item, page: &str, stop: &AtomicBool) -> Result<Option<String>, String> {
     let exe = tools::ytdlp(&|_| {})?;
     let mut c = command(&exe);
     c.args(base_args(item, page)).arg("-J").args(["-f", &format_for(page, &item.quality)]).arg("--").arg(page);
-    let out = run_with_timeout(c, Duration::from_secs(90))?;
+    let out = run_until(c, Duration::from_secs(90), stop)?;
     if !out.0 {
         return Err(clean_error(&out.2));
     }
@@ -289,7 +324,7 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
 /// A network error that may well pass: a timeout, a dropped connection or handshake.
 fn network_hiccup(e: &str) -> bool {
     let e = e.to_lowercase();
-    ["timed out", "handshake", "connection reset", "connection aborted", "remotedisconnected", "eof occurred", "temporarily unavailable"]
+    ["timed out", "handshake", "connection reset", "connection aborted", "remotedisconnected", "eof occurred", "unexpected_eof", "temporarily unavailable"]
         .iter()
         .any(|m| e.contains(m))
 }
@@ -332,7 +367,37 @@ pub fn remove_leftovers(item: &Item) {
     for f in temp_files(item) {
         let _ = std::fs::remove_file(f);
     }
-    let _ = std::fs::remove_dir(item.folder.join(".mdtemp"));
+    drop(TempDir::of(item));
+}
+
+/// yt-dlp's temporary folder, shared by every download into the same folder. It is removed
+/// with the last download using it: gone earlier, another yt-dlp just about to write there
+/// fails ("unable to open for writing: No such file or directory").
+struct TempDir(PathBuf);
+
+static TEMP_USERS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+impl TempDir {
+    fn of(item: &Item) -> Self {
+        let dir = item.folder.join(".mdtemp");
+        if let Ok(mut u) = TEMP_USERS.lock() {
+            u.push(dir.clone());
+        }
+        TempDir(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let Ok(mut u) = TEMP_USERS.lock() else { return };
+        if let Some(i) = u.iter().position(|d| *d == self.0) {
+            u.swap_remove(i);
+        }
+        if !u.contains(&self.0) {
+            // Only when it is empty: a stopped download's parts stay for Resume.
+            let _ = std::fs::remove_dir(&self.0);
+        }
+    }
 }
 
 /// A stream yt-dlp fetches in pieces keeps its place in a `.ytdl` file. When that file is
@@ -381,6 +446,7 @@ fn download_from(req: &Request, url: &str, live: &Arc<Mutex<Live>>, stop: &Arc<A
     // Joining video and audio needs ffmpeg.
     let _ = tools::ffmpeg(&|s| set(live, |l| l.stage = s.to_string()));
     let audio = item.mode == "Audio";
+    let temp = TempDir::of(item);
     if drop_broken_resume(item) {
         set(live, |l| {
             l.downloaded = 0;
@@ -397,6 +463,10 @@ fn download_from(req: &Request, url: &str, live: &Arc<Mutex<Live>>, stop: &Arc<A
     c.args(["--concurrent-fragments", &fragments.to_string()]);
     c.args(["--retries", "10", "--fragment-retries", "20"]);
     c.args(["--retry-sleep", "http:exp=2:60", "--retry-sleep", "fragment:exp=2:60"]);
+    if super::counts_addresses(url) {
+        // Its "not available" video (642 KB) in place of the real one is not saved.
+        c.args(["--min-filesize", "700k"]);
+    }
     c.args(["--progress-template", "download:MDP %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.fragment_index)s %(progress.fragment_count)s %(info.format_id)s"]);
     c.args(["--print", "after_move:MDFILE %(filepath)s"]);
     c.args(["-P", &item.folder.display().to_string()]);
@@ -538,7 +608,7 @@ fn download_from(req: &Request, url: &str, live: &Arc<Mutex<Live>>, stop: &Arc<A
         std::thread::sleep(Duration::from_millis(50));
     };
     let _ = err_thread.join();
-    let _ = std::fs::remove_dir(item.folder.join(".mdtemp"));
+    drop(temp);
     if stopped(stop) {
         return Err(super::STOPPED.into());
     }
@@ -548,6 +618,7 @@ fn download_from(req: &Request, url: &str, live: &Arc<Mutex<Live>>, stop: &Arc<A
     let found = file.lock().ok().and_then(|f| f.clone());
     match (status.map(|s| s.success()), found) {
         (Some(true), Some(p)) if p.is_file() => Ok(p),
+        (Some(true), _) if super::counts_addresses(url) => Err(super::REFUSED.into()),
         (Some(true), _) => Err("yt-dlp finished without a file".into()),
         _ => {
             let errors = errors.lock().map(|e| e.clone()).unwrap_or_default();
@@ -620,9 +691,29 @@ mod tests {
     }
 
     #[test]
+    fn the_temporary_folder_stays_while_another_download_uses_it() {
+        let folder = std::env::temp_dir().join(format!("md-temp-test-{}", std::process::id()));
+        let item = Item { folder: folder.clone(), name: "a.mp4".into(), ..Default::default() };
+        let temp = folder.join(".mdtemp");
+        std::fs::create_dir_all(&temp).unwrap();
+        let (one, two) = (TempDir::of(&item), TempDir::of(&item));
+        remove_leftovers(&item);
+        drop(one);
+        assert!(temp.is_dir(), "the second download is still using it");
+        drop(two);
+        let gone = !temp.exists();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(gone);
+    }
+
+    #[test]
     fn timeouts_are_tried_again() {
         assert!(network_hiccup("Unable to download webpage: HTTPSConnectionPool(host='www.eporner.com', port=443): Read timed out."));
         assert!(!network_hiccup("HTTP Error 404: Not Found"));
+        assert!(network_hiccup("Unable to download JSON metadata: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))"));
+        assert!(page_hiccup("Failed to parse JSON (caused by JSONDecodeError(\"Expecting value in '<HTML>'\"))"));
+        assert!(page_hiccup("Unable to download JSON metadata: HTTP Error 502: Bad Gateway"));
+        assert!(!page_hiccup("HTTP Error 404: Not Found"));
     }
 
     #[test]
