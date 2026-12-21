@@ -41,6 +41,9 @@ fn build_agent(proxy: Option<String>, read_wait: Duration) -> ureq::Agent {
     let mut b = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(read_wait)
+        // Each of a download's connections is used again for its next piece (ureq keeps one
+        // per host otherwise, and the rest connect afresh for every piece).
+        .max_idle_connections_per_host(16)
         .redirects(10);
     if let Ok(tls) = tls {
         b = b.tls_connector(tls);
@@ -66,10 +69,23 @@ fn get(
         r = r.set("Range", &format!("bytes={from}-{to}"));
     }
     match r.call() {
+        Ok(resp) if stand_in(url, resp.get_url()) => Err(LINK_DEAD.into()),
+        // The stand-in is short: a place far into the real video is past its end.
+        Err(ureq::Error::Status(_, resp)) if stand_in(url, resp.get_url()) => Err(LINK_DEAD.into()),
         Ok(resp) => Ok(resp),
         Err(ureq::Error::Status(code, resp)) => Err(http_error(code, resp.header("Retry-After"))),
         Err(e) => Err(net_error(&e)),
     }
+}
+
+/// The site no longer takes this link; a fresh one from the page goes on where it stopped.
+pub const LINK_DEAD: &str = "The site stopped this link";
+
+/// Eporner answers a link it no longer takes with a short "not available" video (`/na.mp4`),
+/// not an error: saved as it is, it would pass for the video.
+fn stand_in(asked: &str, got: &str) -> bool {
+    let last = |u: &str| u.split(['?', '#']).next().unwrap_or("").rsplit('/').next().unwrap_or("").to_lowercase();
+    last(got) == "na.mp4" && last(asked) != "na.mp4"
 }
 
 fn http_error(code: u16, retry_after: Option<&str>) -> String {
@@ -224,7 +240,7 @@ pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) 
                 }
                 set(&|l| l.stage = format!("{e}. Waiting for the site..."));
             }
-            Err(e) if tries < 4 && !e.contains("(HTTP 4") => {
+            Err(e) if tries < 4 && !e.contains("(HTTP 4") && e != LINK_DEAD => {
                 tries += 1;
                 set(&|l| l.stage = format!("{e}. Trying again ({tries})..."));
                 std::thread::sleep(Duration::from_secs(2 * tries));
@@ -467,7 +483,7 @@ fn connection(
                     return Err(super::STOPPED.into());
                 }
                 errors += 1;
-                if errors > 6 || e.contains("(HTTP 4") {
+                if errors > 6 || e.contains("(HTTP 4") || e == LINK_DEAD {
                     return Err(e);
                 }
                 drop(turn);
@@ -505,10 +521,11 @@ fn fetch_part(
     first: &Mutex<Option<(u64, ureq::Response)>>,
     start: u64,
 ) -> Result<(), String> {
-    let (from, end) = {
+    let (from, end, whole) = {
         let l = live.lock().map_err(|_| "lock")?;
+        let whole = l.total;
         let p = l.parts.iter().find(|p| p.start == start).ok_or("part gone")?;
-        (p.start + p.done, p.end)
+        (p.start + p.done, p.end, whole)
     };
     if from >= end {
         return Ok(());
@@ -523,6 +540,12 @@ fn fetch_part(
             let r = get(agent, url, headers, Some((from, Some(end - 1))))?;
             if r.status() != 206 {
                 return Err("The server stopped sending parts of the file".into());
+            }
+            // Another size is another file: its bytes don't belong in this one.
+            if let (Some(is), Some(was)) = (probe_of(&r).total, whole) {
+                if is != was {
+                    return Err(LINK_DEAD.into());
+                }
             }
             r
         }

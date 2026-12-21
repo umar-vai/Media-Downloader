@@ -1,3 +1,14 @@
+## Media Downloader 7.5.6
+
+Eporner videos that stopped halfway or failed now download.
+
+- **Eporner works on connections that keep changing address.** With some providers, VPNs and proxies the site stops a video's link partway. The app now gets a fresh link and goes on from where it was.
+- **No more false "Complete".** The site's short "not available" video is no longer saved in place of the real one. If a finished Eporner video is only about 640 KB, download it again.
+- **Several downloads into one folder don't trip each other.** One finishing could make another fail with "unable to open for writing".
+- **Passing problems are tried again.** When a site is overloaded or drops the connection for a moment, the download starts again by itself instead of failing for good.
+
+For videos that failed before, press **Try again** after updating.
+
 ## Media Downloader 7.5.5
 
 A smaller button on videos, a warning before the same download starts twice, and every quality without playing the video.
