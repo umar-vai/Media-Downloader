@@ -164,6 +164,15 @@ impl MediaEditor {
         self.export.is_some()
     }
 
+    /// Edit another file; not in place of one that has been changed here.
+    pub fn open_file(&mut self, file: PathBuf) {
+        if self.busy() || self.file.is_some() && self.history.can_undo() {
+            self.status = "Finish or close this edit first, then open the other recording".into();
+        } else {
+            self.load(file);
+        }
+    }
+
     fn load(&mut self, file: PathBuf) {
         let Some(ff) = self.ffmpeg.clone() else {
             self.status = crate::i18n::t("ffmpeg is needed to edit: install it in Options → Helpers").to_owned();

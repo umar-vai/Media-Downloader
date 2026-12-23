@@ -1377,12 +1377,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
-name = "hound"
-version = "3.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "62adaabb884c94955b19907d60019f4e145d091c75345379e70d1ee696f7854f"
-
-[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1724,23 +1718,25 @@ dependencies = [
 
 [[package]]
 name = "mediadownloader"
-version = "7.5.6"
+version = "7.6.0"
 dependencies = [
  "cpal",
  "ed25519-dalek",
  "eframe",
  "egui",
  "egui_extras",
- "hound",
  "image",
  "native-tls",
  "raw-window-handle",
+ "resvg",
  "rfd",
  "serde",
  "serde_json",
  "sha2",
+ "tiny-skia",
  "ureq",
  "url",
+ "windows",
  "windows-sys 0.59.0",
  "winresource",
 ]

@@ -324,10 +324,10 @@ fn menu(app: &mut App, ctx: &egui::Context) {
                     }
                     ui.separator();
                     if ui.button("Screen recorder...").clicked() {
-                        app.screen_recorder.get_or_insert_with(crate::rec::screenwin::ScreenRecorder::new);
+                        app.open_screen_recorder(ctx);
                     }
                     if ui.button("Audio recorder...").clicked() {
-                        app.audio_recorder.get_or_insert_with(crate::rec::audiowin::AudioRecorder::new);
+                        app.open_audio_recorder(ctx);
                     }
                     if ui.button("Media editor...").clicked() {
                         app.editor.get_or_insert_with(|| crate::rec::editorwin::MediaEditor::new(None));
@@ -493,10 +493,10 @@ fn toolbar(app: &mut App, ctx: &egui::Context) {
                 app.batch = Some(super::batch::Batch::new(&app.settings));
             }
             if btn(ui, Icon::ScreenRecorder, "Record", true, "Screen recorder") {
-                app.screen_recorder.get_or_insert_with(crate::rec::screenwin::ScreenRecorder::new);
+                app.open_screen_recorder(ctx);
             }
             if btn(ui, Icon::AudioRecorder, "Audio", true, "Audio recorder") {
-                app.audio_recorder.get_or_insert_with(crate::rec::audiowin::AudioRecorder::new);
+                app.open_audio_recorder(ctx);
             }
             if btn(ui, Icon::MediaEditor, "Editor", true, "Media editor: cut, crop, convert") {
                 app.editor.get_or_insert_with(|| crate::rec::editorwin::MediaEditor::new(None));

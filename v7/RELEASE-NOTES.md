@@ -1,3 +1,21 @@
+## Media Downloader 7.6.0
+
+The screen recorder is new from the ground up: a new engine for picture and sound, and a new window with every mode one click away.
+
+- **Six ways to record.** Part of the screen, the whole screen, one window (also when others cover it), the area around the mouse, a webcam, or only sound. Pick a mode, press the red **REC**.
+- **Choosing an area is exact.** A crosshair with a magnifier and the size; click to take the window under the pointer. The frame stays on the screen with its own small bar: change its size, move it, record, pause, take a screenshot or draw.
+- **Shortcuts in every program** while the recorder is open: **F12** records and stops, **Shift+F12** pauses, **F11** takes a screenshot, **Ctrl+Shift+D** draws. Change them in General. If another program already has a key, the recorder says so.
+- **Draw on the screen** while recording: pen, highlighter, line, arrow, box, ellipse, numbers, text, eraser and a white board.
+- **More for the video:** rings around clicks, a light around the pointer, the webcam in a corner, your logo or text, a countdown, up to 60 frames a second, H.264 or H.265.
+- **It stops by itself** after a time, at a size or when it is silent, and can then begin again, quit or shut Windows down. It can also begin at a time you set.
+- **Your recordings in a list:** play, edit, show in the folder or delete.
+- **The recorder no longer needs ffmpeg.** Before, recording could fail or save nothing because of it. Pictures and sound now come straight from Windows and go through the graphics card.
+- **Pausing no longer freezes the app,** and nothing is lost when you quit in the middle: the recording is saved. After a crash an H.264 recording is repaired the next time you open the recorder.
+- **Sound stays in step with the picture,** also with Bluetooth headsets. If a device is unplugged, the recording goes on.
+- **The audio recorder** uses the new engine too.
+
+H.265 files are smaller, but a crash in the middle loses them. Keep H.264 for long recordings.
+
 ## Media Downloader 7.5.6
 
 Eporner videos that stopped halfway or failed now download.
