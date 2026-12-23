@@ -724,13 +724,44 @@ impl App {
                 TrayEvent::Show => self.show_window(ctx),
                 TrayEvent::AddUrl => self.open_add_url(),
                 TrayEvent::ScreenRecorder => {
-                    self.screen_recorder.get_or_insert_with(crate::rec::screenwin::ScreenRecorder::new);
+                    self.open_screen_recorder(ctx);
                 }
                 TrayEvent::AudioRecorder => {
-                    self.audio_recorder.get_or_insert_with(crate::rec::audiowin::AudioRecorder::new);
+                    self.open_audio_recorder(ctx);
                 }
                 TrayEvent::Exit => self.ask_quit(ctx, true),
             }
+        }
+    }
+
+    /// The recorders: opened, or brought to the front when they are open already.
+    pub fn open_screen_recorder(&mut self, ctx: &egui::Context) {
+        if self.screen_recorder.is_none() {
+            self.screen_recorder = Some(crate::rec::screenwin::ScreenRecorder::new(ctx));
+        }
+        self.raise = Some(crate::rec::screenwin::ID.into());
+        ctx.request_repaint();
+    }
+
+    pub fn open_audio_recorder(&mut self, ctx: &egui::Context) {
+        if self.audio_recorder.is_none() {
+            self.audio_recorder = Some(crate::rec::audiowin::AudioRecorder::new(ctx));
+        }
+        self.raise = Some(crate::rec::audiowin::ID.into());
+        ctx.request_repaint();
+    }
+
+    pub fn recording(&self) -> bool {
+        self.screen_recorder.as_ref().is_some_and(|r| r.busy()) || self.audio_recorder.as_ref().is_some_and(|r| r.busy())
+    }
+
+    /// What is being recorded is saved before the app goes.
+    fn finish_recordings(&mut self) {
+        if let Some(r) = &mut self.screen_recorder {
+            r.finish();
+        }
+        if let Some(r) = &mut self.audio_recorder {
+            r.finish();
         }
     }
 
@@ -783,6 +814,7 @@ impl App {
     }
 
     pub fn quit(&mut self, ctx: &egui::Context) {
+        self.finish_recordings();
         for j in self.jobs.values() {
             j.cancel();
         }
@@ -978,10 +1010,20 @@ impl App {
             }
         }
         // Recorders and the editor.
+        let mut leave = false;
         if let Some(r) = &mut self.screen_recorder {
-            if !r.show(ctx).is_open() {
+            let open = r.show(ctx).is_open();
+            leave = r.exit;
+            if let Some(f) = r.edit.take() {
+                self.editor.get_or_insert_with(|| crate::rec::editorwin::MediaEditor::new(None)).open_file(f);
+                self.raise = Some("media-editor".into());
+            }
+            if !open {
                 self.screen_recorder = None;
             }
+        }
+        if leave {
+            self.quit(ctx);
         }
         if let Some(r) = &mut self.audio_recorder {
             if !r.show(ctx).is_open() {
@@ -1174,7 +1216,7 @@ impl eframe::App for App {
         self.windows(ctx);
 
         #[cfg(windows)]
-        crate::win::keep_awake(!self.jobs.is_empty());
+        crate::win::keep_awake(!self.jobs.is_empty() || self.recording());
 
         if self.dirty && self.last_save.elapsed() > Duration::from_secs(3) {
             self.save_now();
@@ -1189,6 +1231,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.finish_recordings();
         for j in self.jobs.values() {
             j.cancel();
         }

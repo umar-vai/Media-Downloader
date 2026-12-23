@@ -1,14 +1,39 @@
 //! Media Downloader's own recorders, written in Rust (version 6 had them in Python).
 
-pub mod audio;
-
-pub mod audiowin;
-#[allow(unsafe_code)] // the screens' list (EnumDisplayMonitors)
+pub mod mp4;
+pub mod compose;
+#[allow(unsafe_code)] // Media Foundation
+pub mod encode;
+#[allow(unsafe_code)] // Media Foundation
+pub mod webcam;
+#[allow(unsafe_code)] // WASAPI
+pub mod sound;
+#[allow(unsafe_code)] // Desktop Duplication, Graphics Capture, GDI
+pub mod capture;
+#[allow(unsafe_code)] // the screens' list
 pub mod screen;
-#[allow(unsafe_code)] // the area picker's own Win32 window
+#[allow(unsafe_code)] // RegisterHotKey
+pub mod hotkeys;
+#[allow(unsafe_code)] // layered windows
+pub mod paint;
+#[allow(unsafe_code)]
+pub mod session;
+#[allow(unsafe_code)] // saving a screenshot to the clipboard
+pub mod shot;
+#[allow(unsafe_code)]
+pub mod layer;
+#[allow(unsafe_code)]
 pub mod pick;
-#[allow(unsafe_code)] // the recording area's frame, a Win32 window of its own
+#[allow(unsafe_code)]
 pub mod frame;
+#[allow(unsafe_code)]
+pub mod draw;
+pub mod library;
+#[allow(unsafe_code)] // the clock
+pub mod recorder;
+#[cfg(test)]
+mod live;
+pub mod audiowin;
 pub mod screenwin;
 pub mod editor;
 pub mod editorwin;

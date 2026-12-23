@@ -1,356 +1,260 @@
-//! The audio recorder's window (Tasks → Audio recorder...), drawn with the app's own controls.
+//! The audio recorder's window: what the PC plays and the microphone, together in one file.
 
 use std::path::PathBuf;
-use std::sync::mpsc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use egui::{Rect, pos2};
+use egui::pos2;
 
-use super::audio::{self, MP3_BITRATES, Session, Settings, State};
+use super::frame::{clock, size_text};
+use super::recorder::{Wake, name};
+use super::screen;
+use super::session::{Files, Session, State, Target};
+use super::shot::unique;
+use super::sound::{self, Sources};
 use crate::dialogs::{Outcome, window};
 use crate::winui::{self, ButtonKind, r};
 
+pub const ID: &str = "audio-recorder";
 const W: f32 = 440.0;
 const H: f32 = 300.0;
+const RATES: [u32; 5] = [96, 128, 192, 256, 320];
 
-pub struct AudioRecorder {
-    settings: Settings,
-    speakers: Vec<String>,
-    mics: Vec<String>,
-    session: Option<Session>,
-    finishing: Option<mpsc::Receiver<Result<Vec<PathBuf>, String>>>,
-    status: String,
-    saved: Vec<PathBuf>,
-    speaker_open: bool,
-    mic_open: bool,
-    rate_open: bool,
-    /// The meters while nothing is recorded.
-    monitor: Option<super::audio::Monitor>,
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Settings {
+    output_dir: PathBuf,
+    system_audio: bool,
+    speaker: Option<String>,
+    microphone: Option<String>,
+    system_volume: f32,
+    mic_volume: f32,
+    save_wav: bool,
+    save_mp3: bool,
+    mp3_bitrate: u32,
 }
 
-fn settings_file() -> Option<PathBuf> {
-    Some(crate::paths::data_dir().join("audio-recorder.json"))
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            output_dir: crate::paths::home_dir().unwrap_or_default().join("Music").join("Media Downloader"),
+            system_audio: true,
+            speaker: None,
+            microphone: None,
+            system_volume: 1.0,
+            mic_volume: 1.0,
+            save_wav: false,
+            save_mp3: true,
+            mp3_bitrate: 192,
+        }
+    }
+}
+
+fn file() -> PathBuf {
+    crate::paths::data_dir().join("audio-recorder.json")
+}
+
+type Devices = Arc<Mutex<(Vec<String>, Vec<String>)>>;
+
+pub struct AudioRecorder {
+    st: Settings,
+    devices: Devices,
+    looked: Option<Instant>,
+    sources: Option<Arc<Sources>>,
+    session: Option<Session>,
+    status: (bool, String),
+    saved: Vec<PathBuf>,
+    wake: Wake,
 }
 
 impl AudioRecorder {
-    pub fn new() -> Self {
-        let settings = settings_file()
-            .and_then(|f| std::fs::read(f).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
-        let (speakers, mics) = audio::devices();
+    pub fn new(ctx: &egui::Context) -> Self {
+        let c = ctx.clone();
         AudioRecorder {
-            settings,
-            speakers,
-            mics,
+            st: std::fs::read(file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(),
+            devices: Arc::default(),
+            looked: None,
+            sources: None,
             session: None,
-            finishing: None,
-            status: crate::i18n::t("Ready").to_owned(),
+            status: Default::default(),
             saved: Vec::new(),
-            speaker_open: false,
-            mic_open: false,
-            rate_open: false,
-            monitor: None,
+            wake: Arc::new(move || c.request_repaint_of(egui::ViewportId::ROOT)),
         }
     }
 
-    fn save_settings(&self) {
-        if let Some(f) = settings_file()
-            && let Ok(text) = serde_json::to_vec_pretty(&self.settings)
-        {
-            let _ = std::fs::write(f, text);
-        }
-    }
-
-    /// Whether closing now would lose a recording: it is stopped and saved first.
     pub fn busy(&self) -> bool {
-        self.session.is_some() || self.finishing.is_some()
+        self.session.is_some()
+    }
+
+    fn save(&self) {
+        if let Ok(b) = serde_json::to_vec_pretty(&self.st) {
+            let _ = std::fs::write(file(), b);
+        }
+    }
+
+    pub fn finish(&mut self) {
+        if let Some(s) = self.session.take() {
+            s.stop_and_wait(Duration::from_secs(20));
+        }
+        self.save();
     }
 
     fn start(&mut self) {
+        let st = &self.st;
         self.saved.clear();
-        match Session::start(self.settings.clone()) {
-            Ok(s) => {
-                self.session = Some(s);
-                self.status = crate::i18n::t("Recording").to_owned();
-                self.save_settings();
-            }
-            Err(e) => self.status = e,
+        if !st.system_audio && st.microphone.is_none() {
+            self.status = (true, "Choose the system sound or a microphone first".into());
+            return;
         }
+        if !st.save_mp3 && !st.save_wav {
+            self.status = (true, "Choose MP3 or WAV first".into());
+            return;
+        }
+        if let Err(e) = std::fs::create_dir_all(&st.output_dir) {
+            self.status = (true, format!("The folder can't be used: {e}"));
+            return;
+        }
+        let base = |ext: &str| unique(&st.output_dir.join(format!("{}.{ext}", crate::util::local_stamp("Audio"))));
+        let files = Files { mp3: st.save_mp3.then(|| (base("mp3"), st.mp3_bitrate)), wav: st.save_wav.then(|| base("wav")), ..Default::default() };
+        let Some(sources) = self.sources.clone() else { return };
+        let w = self.wake.clone();
+        self.session = Some(Session::start(Target::Sound, files, screen::Settings::default(), sources, None, move || w()));
+        self.status = Default::default();
+        self.save();
     }
 
-    fn stop(&mut self) {
-        let Some(session) = self.session.take() else {
-            return;
-        };
-        let ffmpeg = crate::engine::tools::ffmpeg_here();
-        let Some(ffmpeg) = ffmpeg else {
-            self.status = crate::i18n::t(
-                "ffmpeg is needed to save the recording: the app gets it by itself when online; press Stop again",
-            )
-            .to_owned();
-            self.session = Some(session);
-            return;
-        };
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(session.stop(&ffmpeg));
-        });
-        self.finishing = Some(rx);
-        self.status = crate::i18n::t("Saving…").to_owned();
-    }
-
-    fn poll(&mut self) {
-        if let Some(rx) = &self.finishing
-            && let Ok(result) = rx.try_recv()
-        {
-            self.finishing = None;
-            match result {
-                Ok(files) => {
-                    self.status = crate::i18n::fmt(
-                        crate::i18n::t("Saved: {files}"),
-                        &[(
-                            "files",
-                            &files
-                                .iter()
-                                .filter_map(|f| f.file_name())
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .collect::<Vec<_>>()
-                                .join(", "),
-                        )],
-                    );
-                    self.saved = files;
+    fn tick(&mut self) {
+        // A headset turned on since is in the list a moment later.
+        if self.looked.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
+            self.looked = Some(Instant::now());
+            let (d, w) = (self.devices.clone(), self.wake.clone());
+            std::thread::spawn(move || {
+                let new = sound::devices();
+                *d.lock().unwrap() = new;
+                w();
+            });
+        }
+        if let Some(r) = self.session.as_ref().filter(|s| s.state() == State::Done).and_then(Session::finished) {
+            let why = self.session.take().and_then(|s| s.ended()).map(|e| format!("{}. ", e.1)).unwrap_or_default();
+            match r {
+                Ok(f) => {
+                    let names: Vec<String> = f.iter().map(|f| name(f)).collect();
+                    self.status = (!why.is_empty(), format!("{why}Saved: {}", names.join(", ")));
+                    self.saved = f;
                 }
-                Err(e) => self.status = e,
+                Err(e) => self.status = (true, e),
             }
         }
-    }
-
-    /// The meters show the chosen sources also before Record: listened to while nothing is
-    /// recorded (the recording's own levels take over while it runs).
-    fn follow_monitor(&mut self) {
-        if self.busy() {
-            self.monitor = None;
-            return;
-        }
-        let st = &self.settings;
-        let mic = st.microphone.as_deref();
-        let speaker = st.speaker.as_deref();
-        if !self.monitor.as_ref().is_some_and(|m| m.is_for(st.system_audio, speaker, mic)) {
-            self.monitor = Some(super::audio::Monitor::open(st.system_audio, speaker, mic));
+        let st = &self.st;
+        let (speaker, mic) = (st.speaker.as_deref(), st.microphone.as_deref());
+        if self.session.is_none() && !self.sources.as_ref().is_some_and(|s| s.is_for(st.system_audio, speaker, mic)) {
+            self.sources = Some(Arc::new(Sources::open(st.system_audio, speaker, mic)));
         }
     }
 
     pub fn show(&mut self, ctx: &egui::Context) -> Outcome<()> {
-        self.poll();
-        self.follow_monitor();
+        self.tick();
+        // The meters move.
         ctx.request_repaint_after(Duration::from_millis(60));
-        if self.busy() {
-            ctx.request_repaint_after(Duration::from_millis(50));
+        let out = window(ctx, ID, "Audio recorder", [W, H], true, winui::BG(), |ui, o| self.body(ui, o));
+        if matches!(out, Outcome::Closed) {
+            self.finish();
         }
-        window(
-            ctx,
-            "audio-recorder",
-            "Audio recorder",
-            [W, H],
-            true,
-            winui::BG(),
-            |ui, o| self.body(ui, o),
-        )
-    }
-
-    fn combo(
-        ui: &mut egui::Ui,
-        id: &str,
-        rc: Rect,
-        shown: &str,
-        items: &[String],
-        _open: &mut bool,
-        enabled: bool,
-    ) -> Option<usize> {
-        super::dropdown(ui, id, rc, shown, items, enabled)
+        out
     }
 
     fn body(&mut self, ui: &mut egui::Ui, o: egui::Pos2) -> Outcome<()> {
         let p = ui.painter().clone();
-        let idle = self.session.is_none() && self.finishing.is_none();
-        let t = crate::i18n::t;
+        let idle = self.session.is_none();
+        let (outs, ins) = self.devices.lock().unwrap().clone();
 
-        // System sound and its device.
-        let mut system = self.settings.system_audio;
-        if winui::checkbox(
-            ui,
-            pos2(o.x + 16.0, o.y + 14.0),
-            &mut system,
-            "System sound (what the PC plays: the other side of a call)",
-            idle,
-        )
-        .changed()
-        {
-            self.settings.system_audio = system;
-        }
-        let default_out = t("Default speaker or headset").to_owned();
-        let mut outs = vec![default_out.clone()];
-        outs.extend(self.speakers.iter().cloned());
-        let shown = self.settings.speaker.clone().unwrap_or(default_out);
-        if let Some(i) = Self::combo(
-            ui,
-            "rec-speaker",
-            r(o, 34.0, 36.0, W - 50.0, 24.0),
-            &shown,
-            &outs,
-            &mut self.speaker_open,
-            idle && self.settings.system_audio,
-        ) {
-            self.settings.speaker = (i > 0).then(|| outs[i].clone());
+        winui::checkbox(ui, pos2(o.x + 16.0, o.y + 14.0), &mut self.st.system_audio, "System sound (what the PC plays: the other side of a call)", idle);
+        let first = "Default speaker or headset".to_owned();
+        let list: Vec<String> = std::iter::once(first.clone()).chain(outs).collect();
+        let shown = self.st.speaker.clone().unwrap_or(first);
+        if let Some(i) = super::dropdown(ui, "rec-speaker", r(o, 34.0, 36.0, W - 50.0, 24.0), &shown, &list, idle && self.st.system_audio) {
+            self.st.speaker = (i > 0).then(|| list[i].clone());
         }
 
-        // The microphone.
-        winui::label(&p, o.x + 16.0, o.y + 80.0, t("Microphone:"), idle);
-        let none = t("No microphone").to_owned();
-        let mut ins = vec![none.clone()];
-        ins.extend(self.mics.iter().cloned());
-        let shown = self.settings.microphone.clone().unwrap_or(none);
-        if let Some(i) = Self::combo(
-            ui,
-            "rec-mic",
-            r(o, 34.0, 86.0, W - 50.0, 24.0),
-            &shown,
-            &ins,
-            &mut self.mic_open,
-            idle,
-        ) {
-            self.settings.microphone = (i > 0).then(|| ins[i].clone());
-        }
-
-        // Levels.
-        let (sys, mic) = match (&self.session, &self.monitor) {
-            (Some(s), _) => s.levels(),
-            (None, Some(m)) => m.levels(),
-            _ => (0.0, 0.0),
+        winui::label(&p, o.x + 16.0, o.y + 80.0, "Microphone:", idle);
+        let list: Vec<String> = ["No microphone".to_owned(), "Default microphone".to_owned()].into_iter().chain(ins).collect();
+        let shown = match self.st.microphone.as_deref() {
+            None => list[0].clone(),
+            Some("") => list[1].clone(),
+            Some(m) => m.to_owned(),
         };
-        winui::label(&p, o.x + 16.0, o.y + 127.0, t("System"), true);
+        if let Some(i) = super::dropdown(ui, "rec-mic", r(o, 34.0, 86.0, W - 50.0, 24.0), &shown, &list, idle) {
+            self.st.microphone = match i {
+                0 => None,
+                1 => Some(String::new()),
+                _ => Some(list[i].clone()),
+            };
+        }
+
+        let (sys, mic) = self.sources.as_ref().map_or((0.0, 0.0), |s| s.levels());
+        winui::label(&p, o.x + 16.0, o.y + 127.0, "System", true);
         winui::meter(&p, r(o, 90.0, 120.0, W - 106.0, 12.0), sys);
-        winui::label(&p, o.x + 16.0, o.y + 147.0, t("Microphone"), true);
+        winui::label(&p, o.x + 16.0, o.y + 147.0, "Microphone", true);
         winui::meter(&p, r(o, 90.0, 140.0, W - 106.0, 12.0), mic);
 
-        // What to save.
-        let mut wav = self.settings.save_wav;
-        if winui::checkbox(ui, pos2(o.x + 16.0, o.y + 169.5), &mut wav, "WAV", idle).changed() {
-            self.settings.save_wav = wav;
-        }
-        let mut mp3 = self.settings.save_mp3;
-        if winui::checkbox(ui, pos2(o.x + 90.0, o.y + 169.5), &mut mp3, "MP3", idle).changed() {
-            self.settings.save_mp3 = mp3;
-        }
-        let rates: Vec<String> = MP3_BITRATES.iter().map(|b| format!("{b} kbps")).collect();
-        if let Some(i) = Self::combo(
-            ui,
-            "rec-rate",
-            r(o, 160.0, 164.0, 100.0, 24.0),
-            &format!("{} kbps", self.settings.mp3_bitrate),
-            &rates,
-            &mut self.rate_open,
-            idle && self.settings.save_mp3,
-        ) {
-            self.settings.mp3_bitrate = MP3_BITRATES[i];
+        winui::checkbox(ui, pos2(o.x + 16.0, o.y + 169.5), &mut self.st.save_wav, "WAV", idle);
+        winui::checkbox(ui, pos2(o.x + 90.0, o.y + 169.5), &mut self.st.save_mp3, "MP3", idle);
+        let rates: Vec<String> = RATES.iter().map(|b| format!("{b} kbps")).collect();
+        if let Some(i) = super::dropdown(ui, "rec-rate", r(o, 160.0, 164.0, 100.0, 24.0), &format!("{} kbps", self.st.mp3_bitrate), &rates, idle && self.st.save_mp3) {
+            self.st.mp3_bitrate = RATES[i];
         }
 
-        // Where.
-        winui::label(&p, o.x + 16.0, o.y + 210.0, t("Save to:"), true);
-        let folder = self.settings.output_dir.display().to_string();
-        winui::fit(
-            ui,
-            &p,
-            o.x + 80.0,
-            o.y + 210.0,
-            &folder,
-            winui::TEXT(),
-            o.x + W - 104.0,
-            ("rec-folder", 0),
-        );
-        if winui::button(ui, r(o, W - 96.0, 196.0, 80.0, 24.0), "Change...", if idle { ButtonKind::Normal } else { ButtonKind::Disabled }, false, None)
-            .clicked()
-            && idle
-        {
+        winui::label(&p, o.x + 16.0, o.y + 210.0, "Save to:", true);
+        winui::fit(ui, &p, o.x + 80.0, o.y + 210.0, &self.st.output_dir.display().to_string(), winui::TEXT(), o.x + W - 104.0, ("rec-folder", 0));
+        if winui::button_if(ui, r(o, W - 96.0, 196.0, 80.0, 24.0), "Change...", idle, ButtonKind::Normal).clicked() {
             // Off the window thread: a dialog held open isn't a frozen window.
-            let title = t("Save recordings to").to_owned();
-            let from = self.settings.output_dir.clone();
-            winui::start_pick(ui.ctx(), "rec-folder-audio", move || {
-                winui::file_dialog(&title).set_directory(&from).pick_folder()
-            });
+            let from = self.st.output_dir.clone();
+            winui::start_pick(ui.ctx(), "rec-folder-audio", move || winui::file_dialog("Save recordings to").set_directory(&from).pick_folder());
         }
         if let Some(dir) = winui::picked(ui.ctx(), "rec-folder-audio") {
-            self.settings.output_dir = dir;
-            self.save_settings();
+            self.st.output_dir = dir;
+            self.save();
         }
 
         // Time, status and the buttons.
-        let elapsed = self.session.as_ref().map(Session::elapsed).unwrap_or_default();
-        let secs = elapsed.as_secs();
-        let dot = self.session.as_ref().map(|s| s.state() == State::Recording);
-        super::record_dot(&p, pos2(o.x + 21.0, o.y + 244.0), dot);
-        winui::text(
-            &p,
-            o.x + if dot.is_some() { 32.0 } else { 16.0 },
-            o.y + 248.0,
-            &format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60),
-            winui::TEXT(),
-        );
-        winui::fit(
-            ui,
-            &p,
-            o.x + 100.0,
-            o.y + 248.0,
-            &self.status,
-            winui::MUTED(),
-            o.x + W - 16.0,
-            ("rec-status", 0),
-        );
-        let y = H - 36.0;
         let state = self.session.as_ref().map(Session::state);
-        let record_label = match state {
+        let dot = state.map(|s| s != State::Paused);
+        super::record_dot(&p, pos2(o.x + 21.0, o.y + 244.0), dot);
+        let time = self.session.as_ref().map(Session::elapsed).unwrap_or_default();
+        winui::text(&p, o.x + if dot.is_some() { 32.0 } else { 16.0 }, o.y + 248.0, &clock(time), winui::TEXT());
+        let trouble = self.sources.as_ref().and_then(|s| s.problem()).map(|e| (true, e));
+        let now = self.session.as_ref().map(|s| (false, size_text(s.bytes())));
+        let (bad, text) = trouble.or(now).unwrap_or_else(|| self.status.clone());
+        winui::fit(ui, &p, o.x + 100.0, o.y + 248.0, &text, if bad { winui::ERROR() } else { winui::MUTED() }, o.x + W - 16.0, ("rec-status", 0));
+        let y = H - 36.0;
+        let label = match state {
             None => "Record",
-            Some(State::Recording) => "Pause",
             Some(State::Paused) => "Resume",
+            _ => "Pause",
         };
-        if winui::button(ui, r(o, 16.0, y, 90.0, 24.0), record_label, ButtonKind::Default, false, None)
-            .clicked()
-            && self.finishing.is_none()
+        let can = !matches!(state, Some(State::Starting | State::Saving | State::Done));
+        if winui::button_if(ui, r(o, 16.0, y, 90.0, 24.0), label, can, ButtonKind::Default).clicked() {
+            match (&self.session, state) {
+                (Some(s), Some(State::Paused)) => s.resume(),
+                (Some(s), _) => s.pause(),
+                _ => self.start(),
+            }
+        }
+        if winui::button_if(ui, r(o, 114.0, y, 90.0, 24.0), "Stop", self.session.is_some(), ButtonKind::Normal).clicked()
+            && let Some(s) = &self.session
         {
-            match state {
-                None => self.start(),
-                Some(State::Recording) => {
-                    if let Some(s) = &mut self.session {
-                        self.status = s.pause().err().unwrap_or_else(|| t("Paused").to_owned());
-                    }
-                }
-                Some(State::Paused) => {
-                    if let Some(s) = &mut self.session {
-                        self.status = s.resume().err().unwrap_or_else(|| t("Recording").to_owned());
-                    }
+            s.stop();
+        }
+        if winui::button(ui, r(o, 212.0, y, 110.0, 24.0), "Open folder", ButtonKind::Normal, false, None).clicked() {
+            match self.saved.first() {
+                Some(f) => crate::win::show_in_folder(f),
+                None => {
+                    let _ = std::fs::create_dir_all(&self.st.output_dir);
+                    crate::launch::open(&self.st.output_dir);
                 }
             }
         }
-        if winui::button(ui, r(o, 114.0, y, 90.0, 24.0), "Stop", if self.session.is_some() { ButtonKind::Normal } else { ButtonKind::Disabled }, false, None)
-            .clicked()
-            && self.session.is_some()
-        {
-            self.stop();
-        }
-        if winui::button(ui, r(o, 212.0, y, 110.0, 24.0), "Open folder", ButtonKind::Normal, false, None)
-            .clicked()
-        {
-            let _ = std::fs::create_dir_all(&self.settings.output_dir);
-            crate::launch::open(&self.settings.output_dir);
-        }
-        let close = winui::button(ui, r(o, W - 96.0, y, 80.0, 24.0), "Close", ButtonKind::Normal, false, None)
-            .clicked();
-        if (close || winui::escape_pressed(ui)) && !self.busy() {
-            self.save_settings();
-            Outcome::Closed
-        } else {
-            Outcome::Open
-        }
+        let close = winui::button(ui, r(o, W - 96.0, y, 80.0, 24.0), "Close", ButtonKind::Normal, false, None).clicked();
+        if close || winui::escape_pressed(ui) && !self.busy() { Outcome::Closed } else { Outcome::Open }
     }
 }

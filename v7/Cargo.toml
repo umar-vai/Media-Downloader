@@ -1,7 +1,7 @@
 [package]
 name = "mediadownloader"
-description = "Media Downloader 7.5: a small, fast download manager (Rust)"
-version = "7.5.6"
+description = "Media Downloader 7.6: a small, fast download manager (Rust)"
+version = "7.6.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 authors = ["Md Omar Faruk"]
@@ -21,9 +21,8 @@ native-tls = "0.2"
 url = "2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 rfd = "0.15"
-# The audio recorder: WASAPI capture (loopback included) and WAV files.
+# The editor's player.
 cpal = "0.16"
-hound = "3.5"
 sha2 = "0.10"
 # The main window's handle (to the tray and back, see win.rs).
 raw-window-handle = "0.6"
@@ -32,7 +31,10 @@ ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_IO",
@@ -42,6 +44,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Ole",
     "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_System_Performance",
     "Win32_System_Power",
     "Win32_System_Time",
     "Win32_System_SystemInformation",
@@ -53,6 +56,39 @@ windows-sys = { version = "0.59", features = [
     "Win32_Networking_WinSock",
     "Win32_UI_Shell_Common",
 ] }
+
+# The recorder's own engine: the screen (Desktop Duplication, Windows Graphics Capture), sound
+# (WASAPI) and the MP4 (Media Foundation). The version cpal already brings.
+windows = { version = "0.54", features = [
+    "Foundation",
+    "Graphics",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Devices_Properties",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_MediaFoundation",
+    "Win32_Media_Multimedia",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Performance",
+    "Win32_System_Variant",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
+# The area picker, the frame's toolbar and the drawing on screen (egui_extras' svg uses both).
+resvg = { version = "0.45", default-features = false }
+tiny-skia = "0.11"
 
 [build-dependencies]
 winresource = "0.1"
