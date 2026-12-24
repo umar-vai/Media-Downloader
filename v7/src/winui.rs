@@ -235,9 +235,15 @@ pub fn radio(ui: &mut Ui, at: Pos2, on: bool, caption: &str, enabled: bool) -> b
     enabled && resp.clicked()
 }
 
+/// An item of a list: its name and, after a tab, what stands at the right.
+fn two_sides(item: &str) -> (&str, &str) {
+    item.split_once('\t').unwrap_or((item, ""))
+}
+
 /// A drop-down list: the box shows `items[selected]`; the index chosen this frame. The list grows
 /// out of the box (upward when there is no room below), and turns back if clicked again halfway.
-/// On the keyboard: Tab to it, then the up and down arrows.
+/// On the keyboard: Tab to it, then the up and down arrows. What follows a tab in an item stands
+/// at the right, muted.
 pub fn combo_light(ui: &mut Ui, rc: Rect, items: &[&str], selected: usize, enabled: bool, id: &str) -> Option<usize> {
     const ROW: f32 = 24.0;
     const PAD: f32 = 4.0;
@@ -265,7 +271,10 @@ pub fn combo_light(ui: &mut Ui, rc: Rect, items: &[&str], selected: usize, enabl
     let p = ui.painter();
     p.rect_filled(rc, CONTROL, if enabled { FIELD() } else { pal().field_off });
     p.rect_stroke(rc, CONTROL, Stroke::new(1.0_f32, if enabled { motion::mix(FIELD_EDGE(), ACCENT(), hot) } else { pal().border_soft }), StrokeKind::Inside);
-    let shown = shorten(p, items.get(selected).copied().unwrap_or(""), rc.width() - 30.0);
+    let (name, detail) = two_sides(items.get(selected).copied().unwrap_or(""));
+    let side = if detail.is_empty() { 0.0 } else { text_width(p, detail) + 16.0 };
+    let shown = shorten(p, name, rc.width() - 30.0 - side);
+    p.text(pos2(rc.max.x - 32.0, rc.center().y), Align2::RIGHT_CENTER, detail, font(), if enabled { MUTED() } else { label_color(false) });
     p.text(pos2(rc.min.x + 8.0, rc.center().y), Align2::LEFT_CENTER, shown, font(), label_color(enabled));
     let a = pos2(rc.max.x - 13.0, rc.center().y);
     p.add(egui::Shape::line(
@@ -322,15 +331,19 @@ pub fn combo_light(ui: &mut Ui, rc: Rect, items: &[&str], selected: usize, enabl
                                     let t = pos2(row.max.x - 16.0, row.center().y);
                                     p.add(egui::Shape::line(vec![t + vec2(-3.5, 0.0), t + vec2(-1.0, 2.5), t + vec2(4.0, -3.0)], Stroke::new(1.6_f32, ACCENT())));
                                 }
-                                let shown = shorten(p, it, row.width() - 32.0);
-                                let cut = shown != *it;
+                                let (name, detail) = two_sides(it);
+                                let side = if detail.is_empty() { 0.0 } else { text_width(p, detail) + 16.0 };
+                                let shown = shorten(p, name, row.width() - 32.0 - side);
+                                let cut = shown != name;
+                                // Under the box's own, left of the tick.
+                                p.text(pos2(row.max.x - 32.0 + PAD, row.center().y), Align2::RIGHT_CENTER, detail, font(), MUTED());
                                 p.text(pos2(row.min.x + 6.0, row.center().y), Align2::LEFT_CENTER, shown, font(), TEXT());
                                 if r.clicked() {
                                     chosen = Some(i);
                                     open = false;
                                 }
                                 if cut {
-                                    r.on_hover_text(*it);
+                                    r.on_hover_text(name);
                                 }
                             }
                         });

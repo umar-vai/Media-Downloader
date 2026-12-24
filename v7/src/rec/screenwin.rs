@@ -11,7 +11,7 @@ use super::hotkeys::Hotkey;
 use super::library::Kind;
 use super::pick::Want;
 use super::recorder::{Ask, Recorder, Tone, name};
-use super::screen::{self, CORNERS, FRAME_RATES, HEIGHTS, Mode, QUALITIES, Region, SIZES, SOUND_RATES, StopAfter, Then};
+use super::screen::{self, CORNERS, FRAME_RATES, Mode, QUALITIES, Region, SIZES, SOUND_RATES, StopAfter, Then};
 use super::session::State;
 use crate::dialogs::{Outcome, window_ex};
 use crate::icons::Icon;
@@ -761,32 +761,35 @@ impl ScreenRecorder {
         let c = winui::pal();
         let free = !self.rec.busy();
         let hevc_here = self.rec.devices.lock().unwrap().hevc;
+        let from = self.rec.source_size();
         match self.tabs[2] {
             0 => {
                 let st = &mut self.rec.st;
                 let label = |y: f32, s: &str| {
                     winui::label(&p, at.x, at.y + y + 14.0, s, free);
                 };
-                label(0.0, "Quality");
+                label(0.0, "Resolution");
+                let (list, heights): (Vec<String>, Vec<u32>) = screen::resolutions(from).into_iter().unzip();
+                // One that this picture doesn't reach leaves it as it is: "Full size".
+                let shown = heights.iter().position(|h| *h == st.height).unwrap_or(0);
+                if let Some(i) = super::dropdown(ui, "rec-height", r(at, 110.0, 0.0, 250.0, 24.0), &list[shown], &list, free) {
+                    st.height = heights[i];
+                }
+                label(34.0, "Quality");
                 let list: Vec<String> = QUALITIES.iter().map(|q| q.0.to_owned()).collect();
                 let shown = QUALITIES.iter().find(|q| q.1 == st.level).map_or(format!("{}", st.level), |q| q.0.to_owned());
-                if let Some(i) = super::dropdown(ui, "rec-quality", r(at, 110.0, 0.0, 170.0, 24.0), &shown, &list, free) {
+                if let Some(i) = super::dropdown(ui, "rec-quality", r(at, 110.0, 34.0, 250.0, 24.0), &shown, &list, free) {
                     st.level = QUALITIES[i].1;
                 }
-                label(34.0, "Frames");
+                winui::text(&p, at.x + 372.0, at.y + 48.0, "Sharpness and file size", c.muted);
+                label(68.0, "Frames");
                 let list: Vec<String> = FRAME_RATES.iter().map(|f| format!("{f} a second")).collect();
-                if let Some(i) = super::dropdown(ui, "rec-fps", r(at, 110.0, 34.0, 170.0, 24.0), &format!("{} a second", st.fps), &list, free) {
+                if let Some(i) = super::dropdown(ui, "rec-fps", r(at, 110.0, 68.0, 250.0, 24.0), &format!("{} a second", st.fps), &list, free) {
                     st.fps = FRAME_RATES[i];
-                }
-                label(68.0, "Size");
-                let list: Vec<String> = HEIGHTS.iter().map(|q| if q.1 == 0 { "As on the screen".into() } else { format!("At most {}", q.0) }).collect();
-                let shown = HEIGHTS.iter().position(|q| q.1 == st.height).map_or(String::new(), |i| list[i].clone());
-                if let Some(i) = super::dropdown(ui, "rec-height", r(at, 110.0, 68.0, 170.0, 24.0), &shown, &list, free) {
-                    st.height = HEIGHTS[i].1;
                 }
                 label(102.0, "Format");
                 let list = ["H.264 (plays everywhere)".to_owned(), "H.265 (smaller files)".to_owned()];
-                if let Some(i) = super::dropdown(ui, "rec-codec", r(at, 110.0, 102.0, 170.0, 24.0), &list[st.hevc as usize], &list, free) {
+                if let Some(i) = super::dropdown(ui, "rec-codec", r(at, 110.0, 102.0, 250.0, 24.0), &list[st.hevc as usize], &list, free) {
                     st.hevc = i == 1;
                 }
                 if st.hevc {

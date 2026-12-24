@@ -201,6 +201,24 @@ impl Recorder {
         }
     }
 
+    /// The size of what would be recorded now, before the resolution chosen; none while that isn't known.
+    pub fn source_size(&self) -> Option<(i32, i32)> {
+        let of = |r: Region| (r.w, r.h);
+        match self.st.mode {
+            Mode::Area => self.st.region.map(of),
+            Mode::Screen if self.st.all_screens => Some(of(screen::desktop())),
+            Mode::Screen => self.screen_now().map(|m| of(m.rect())),
+            Mode::Window => self.window.as_ref().and_then(|w| super::capture::window_rect(w.hwnd)).map(of),
+            Mode::Mouse => {
+                let (x, y) = screen::pointer();
+                let m = screen::screen_at(&self.monitors, x, y)?;
+                Some((self.st.mouse_size.0.min(m.width), self.st.mouse_size.1.min(m.height)))
+            }
+            Mode::Webcam => self.camera.as_ref().and_then(|c| c.1.picture()).map(|(_, p)| (p.w as i32, p.h as i32)),
+            Mode::Sound => None,
+        }
+    }
+
     pub fn set_mode(&mut self, m: Mode) {
         if self.busy() {
             return;
@@ -210,7 +228,9 @@ impl Recorder {
         self.status = Default::default();
         self.saved = None;
         match m {
-            Mode::Area if self.st.region.is_none() => self.pick(Want::Area, false),
+            // Every time, not only the first: the area used last is under "Used before", and stays
+            // when the choice is called off.
+            Mode::Area => self.pick(Want::Area, false),
             Mode::Window if self.window.is_none() => self.pick(Want::Window, false),
             _ => {}
         }
