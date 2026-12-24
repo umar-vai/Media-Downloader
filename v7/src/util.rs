@@ -108,7 +108,22 @@ pub fn date(unix: i64) -> String {
     }
 }
 
-/// A file name Windows accepts: no reserved characters, no trailing dots or spaces.
+/// The longest name given to a file, in UTF-16 units as Windows counts them (an emoji is two).
+/// Windows stops at 255: the rest is room for " (2)", ".mdpart" and yt-dlp's own endings.
+const NAME_MAX: usize = 200;
+
+/// The start of `s` that fits in `max` UTF-16 units, without a trailing dot or space.
+fn cut(s: &str, max: usize) -> &str {
+    let mut units = 0;
+    let end = s.char_indices().find(|(_, c)| {
+        units += c.len_utf16();
+        units > max
+    });
+    s[..end.map_or(s.len(), |(i, _)| i)].trim_end_matches(['.', ' '])
+}
+
+/// A file name Windows accepts: no reserved characters, no trailing dots or spaces, not too
+/// long (the end is cut, but not the extension).
 pub fn clean_filename(name: &str, fallback: &str) -> String {
     let mut out: String = name
         .chars()
@@ -116,7 +131,13 @@ pub fn clean_filename(name: &str, fallback: &str) -> String {
         .collect();
     out = out.split_whitespace().collect::<Vec<_>>().join(" ");
     let out = out.trim_end_matches(['.', ' ']).trim().to_string();
-    let out: String = out.chars().take(200).collect();
+    let out = match out.rsplit_once('.') {
+        _ if out.encode_utf16().count() <= NAME_MAX => out,
+        Some((stem, ext)) if (1..=10).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()) => {
+            format!("{}.{ext}", cut(stem, NAME_MAX - 1 - ext.len()))
+        }
+        _ => cut(&out, NAME_MAX).to_string(),
+    };
     let stem = out.split('.').next().unwrap_or("").to_uppercase();
     let reserved = ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "LPT1", "LPT2"];
     if out.is_empty() || reserved.contains(&stem.as_str()) {
@@ -179,7 +200,9 @@ pub fn available_name(dir: &Path, name: &str, taken: &dyn Fn(&Path) -> bool) -> 
         if !full.exists() && !part.exists() && !taken(&full) {
             return candidate;
         }
-        candidate = format!("{stem} ({n}){ext}");
+        // The number has to fit too: a name cut again later would lose it.
+        let number = format!(" ({n})");
+        candidate = format!("{}{number}{ext}", cut(&stem, NAME_MAX - number.len()));
         n += 1;
     }
 }
@@ -329,6 +352,50 @@ mod tests {
         assert_eq!(clean_filename("a/b:c?.mp4 ", "x"), "a_b_c_.mp4");
         assert_eq!(clean_filename("CON", "x"), "x");
         assert_eq!(name_from_url("https://h.com/dir/My%20File.zip?x=1"), "My File.zip");
+    }
+
+    #[test]
+    fn a_long_name_is_cut_before_its_extension() {
+        let units = |s: &str| s.encode_utf16().count();
+        // Plain, Bangla (3 bytes a letter) and emoji (two UTF-16 units each).
+        for letter in ["a", "ক", "😀"] {
+            let n = clean_filename(&format!("{}.zip", letter.repeat(300)), "x");
+            assert!(n.ends_with(&format!("{letter}.zip")), "{n}");
+            assert!(units(&n) <= 200, "{} units: {n}", units(&n));
+        }
+        let n = name_from_url(&format!("https://h.com/{}.pdf?x=1", "b".repeat(300)));
+        assert!(n.ends_with("b.pdf"), "{n}");
+        // Cut at a space: none is left before the extension, or at the end without one.
+        let long = format!("{} {}", "c".repeat(195), "d".repeat(100));
+        assert_eq!(clean_filename(&format!("{long}.zip"), "x"), format!("{}.zip", "c".repeat(195)));
+        let long = format!("{} {}", "c".repeat(199), "d".repeat(100));
+        assert_eq!(clean_filename(&long, "x"), "c".repeat(199));
+        // A name that fits is left as it is.
+        let fits = format!("{}.zip", "e".repeat(196));
+        assert_eq!(clean_filename(&fits, "x"), fits);
+    }
+
+    #[test]
+    fn a_second_long_name_keeps_its_number() {
+        let dir = std::env::temp_dir();
+        let first = format!("{}.mp4", "a".repeat(200));
+        let second = available_name(&dir, &first, &|p| p == dir.join(&first));
+        assert!(second.ends_with("a (2).mp4"), "{second}");
+        // yt-dlp's name is made from it again, without the extension.
+        let stem = second.strip_suffix(".mp4").unwrap();
+        assert_eq!(clean_filename(stem, "x"), stem);
+    }
+
+    #[test]
+    fn a_cleaned_long_name_can_be_made_on_disk() {
+        let dir = std::env::temp_dir().join(format!("md-long-{}", random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        for letter in ["a", "ক", "😀"] {
+            let n = clean_filename(&format!("{}.zip", letter.repeat(300)), "x");
+            let made = std::fs::write(dir.join(format!("{n}.mdpart")), b"x");
+            assert!(made.is_ok(), "{letter}: {made:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
