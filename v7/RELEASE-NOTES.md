@@ -1,3 +1,11 @@
+## Media Downloader 7.6.1
+
+The screen recorder asks for the area each time, and tells the video's real size.
+
+- **Area: choose anew each time.** A click on **Area** brings the crosshair at once, also when an area was chosen before. **Esc** keeps the one you had, and the earlier ones are under **Used before**.
+- **Resolution, with the real size beside it.** **Video** now begins with a list from **Full size** and **4K** down to **180p**, each with the size the video will have, such as 720p: 1280 × 720. It lists only what the picture is large enough for.
+- **Quality** is on its own: how sharp the picture is and how large the file gets.
+
 ## Media Downloader 7.6.0
 
 The screen recorder is new from the ground up: a new engine for picture and sound, and a new window with every mode one click away.

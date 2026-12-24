@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use super::hotkeys::Hotkey;
 
 pub const FRAME_RATES: [u32; 6] = [15, 24, 25, 30, 50, 60];
-pub const HEIGHTS: [(&str, u32); 5] = [("Full size", 0), ("1440p", 1440), ("1080p", 1080), ("720p", 720), ("480p", 480)];
+/// The resolutions to choose from, by the picture's shorter side.
+pub const HEIGHTS: [(&str, u32); 8] = [("4K (2160p)", 2160), ("2K (1440p)", 1440), ("1080p", 1080), ("720p", 720), ("480p", 480), ("360p", 360), ("240p", 240), ("180p", 180)];
 pub const QUALITIES: [(&str, u32); 5] = [("Best (100)", 100), ("High (80)", 80), ("Medium (60)", 60), ("Small (40)", 40), ("Smallest (20)", 20)];
 pub const SOUND_RATES: [u32; 4] = [96, 128, 160, 192];
 pub const CORNERS: [&str; 4] = ["Bottom right", "Bottom left", "Top right", "Top left"];
@@ -82,7 +83,25 @@ pub fn output_size(w: i32, h: i32, height: u32) -> (i32, i32) {
     if k >= 1.0 {
         return (even(w), even(h));
     }
-    (even((w as f64 * k).round() as i32), even((h as f64 * k).round() as i32))
+    // The nearest even size: 480p of a wide screen is 854 across, not 852.
+    let near = |v: i32| ((v as f64 * k / 2.0).round() as i32 * 2).max(2);
+    (near(w), near(h))
+}
+
+/// The resolutions a recording of this size can have, as the menu shows them (the name, a tab and
+/// the video's real size) with what [`output_size`] takes. Only smaller ones: a picture made larger
+/// gets no sharper. While the size isn't known: all of them, by name.
+pub fn resolutions(from: Option<(i32, i32)>) -> Vec<(String, u32)> {
+    let Some((w, h)) = from else {
+        return std::iter::once(("Full size".to_owned(), 0)).chain(HEIGHTS.iter().map(|(n, p)| (n.to_string(), *p))).collect();
+    };
+    let short = w.min(h) as u32;
+    let line = |name: &str, p: u32| {
+        let (w, h) = output_size(w, h, p);
+        (format!("{name}\t{w} × {h}"), p)
+    };
+    let full = HEIGHTS.iter().find(|q| q.1 == short).map_or("Full size".to_owned(), |q| format!("Full size, {}", q.0));
+    std::iter::once(line(&full, 0)).chain(HEIGHTS.iter().filter(|q| q.1 < short).map(|q| line(q.0, q.1))).collect()
 }
 
 /// The screens, in physical pixels (the app is per-monitor DPI aware).
@@ -405,8 +424,21 @@ mod tests {
         assert_eq!(output_size(1920, 1080, 720), (1280, 720));
         assert_eq!(output_size(640, 480, 720), (640, 480));
         assert_eq!(output_size(1080, 1920, 720), (720, 1280));
+        assert_eq!(output_size(1920, 1080, 480), (854, 480));
         // Three screens beside each other are more than H.264 takes.
         assert_eq!(output_size(5760, 1080, 0), (4096, 768));
+    }
+
+    #[test]
+    fn the_resolutions_tell_the_real_size_and_none_is_larger() {
+        let list = |w, h| resolutions(Some((w, h))).into_iter().map(|r| r.0.replace('\t', ": ")).collect::<Vec<_>>();
+        assert_eq!(list(1920, 1080), ["Full size, 1080p: 1920 × 1080", "720p: 1280 × 720", "480p: 854 × 480", "360p: 640 × 360", "240p: 426 × 240", "180p: 320 × 180"]);
+        assert_eq!(list(3840, 2160)[..3], ["Full size, 4K (2160p): 3840 × 2160", "2K (1440p): 2560 × 1440", "1080p: 1920 × 1080"]);
+        assert_eq!(list(700, 500)[..2], ["Full size: 700 × 500", "480p: 672 × 480"]);
+        // Tall: measured across. And one smaller than them all.
+        assert_eq!(list(1080, 1920)[1], "720p: 720 × 1280");
+        assert_eq!(list(300, 100), ["Full size: 300 × 100"]);
+        assert_eq!(resolutions(None).len(), HEIGHTS.len() + 1);
     }
 
     #[test]
