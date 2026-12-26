@@ -1,3 +1,13 @@
+## Media Downloader 7.6.2
+
+YouTube videos and Shorts download on every computer, and their links are read faster.
+
+- **No more "HTTP Error 403: Forbidden" on YouTube.** On computers without a certain helper program, YouTube refused many of the links the app was given, so the same video downloaded on one computer and failed on another. The app now gets that helper (deno, about 44 MB) by itself, once, and if YouTube still refuses a link it takes another kind that isn't refused.
+- **YouTube links are read faster:** the title and qualities come in about 2 to 3 seconds, instead of 7 to 10 before on some computers.
+- **The first video on a new computer** no longer waits as long: the app gets yt-dlp as soon as it starts, not when you paste the first link.
+
+For videos that failed before, press **Try again** after updating.
+
 ## Media Downloader 7.6.1
 
 The screen recorder asks for the area each time, and tells the video's real size.

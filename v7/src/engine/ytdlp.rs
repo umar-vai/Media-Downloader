@@ -61,7 +61,59 @@ fn base_args(item: &Item, url: &str) -> Vec<String> {
         a.push("--ffmpeg-location".into());
         a.push(f.display().to_string());
     }
+    if let Some(d) = tools::deno_here().filter(|_| is_youtube(url)) {
+        a.push("--js-runtimes".into());
+        a.push(format!("deno:{}", d.display()));
+    }
     a
+}
+
+fn is_youtube(url: &str) -> bool {
+    let host = crate::settings::host_of(url);
+    ["youtube.com", "youtu.be", "youtube-nocookie.com"].iter().any(|s| host == *s || host.ends_with(&format!(".{s}")))
+}
+
+/// The ways to a video. YouTube has two:
+/// - `Full` is yt-dlp's own choice of players. With deno its links are good and one connection
+///   brings the whole file; without deno it is left with links that are often refused (HTTP 403).
+/// - `Quick` asks as one kind of player (yt-dlp's "visionos") that needs no JavaScript puzzle
+///   solved: about 2 seconds instead of 7 to 10, so pages are read this way. For downloading it
+///   is the second choice: its plain links are the refused ones, and its streams in pieces
+///   (HLS) take a new connection for each piece, which YouTube at times cuts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Route {
+    Quick,
+    Full,
+}
+
+const QUICK_PLAYER: &str = "youtube:player_client=visionos";
+const QUICK_PIECES: u32 = 3;
+
+/// The quick player takes no sign-in, and is not the browser the headers came from.
+fn without_browser(item: &Item) -> Item {
+    let mut plain = item.clone();
+    plain.cookie_file.clear();
+    plain.headers.clear();
+    plain
+}
+
+/// The next way is worth trying: not when the user stopped it, or when it is the connection
+/// (the same way is then tried again, and carries on from its parts).
+fn other_way_may_help(e: &str) -> bool {
+    e != super::STOPPED && e != STALLED && !network_hiccup(e)
+}
+
+/// Go through the ways until one gives the video; the last one's error is the one told.
+fn by_routes<T>(routes: &[Route], mut go: impl FnMut(Route) -> Result<T, String>) -> Result<T, String> {
+    let mut r = Err("The video could not be read".to_string());
+    for route in routes {
+        r = go(*route);
+        match &r {
+            Err(e) if other_way_may_help(e) => crate::util::log(&format!("yt-dlp, {route:?}: {e}")),
+            _ => break,
+        }
+    }
+    r
 }
 
 /// yt-dlp read the page but found no video in it: often a matter of the sign-in.
@@ -75,21 +127,42 @@ pub fn formats_missing(e: &str) -> bool {
 /// Read a page: its title, qualities and size (`yt-dlp -J`). With the browser's cookies first;
 /// when that finds no video, without them (public posts read fine that way).
 pub fn analyze(item: &Item, url: &str) -> Result<Info, String> {
-    match analyze_once(item, url) {
+    if is_youtube(url) {
+        // Any trouble here (also a slow answer) is left to the full reading below.
+        match analyze_once(&without_browser(item), url, Route::Quick) {
+            Ok(i) if !i.heights.is_empty() || i.playlist_count > 0 => {
+                // The download will want deno: on a new computer it is fetched meanwhile.
+                if tools::deno_here().is_none() {
+                    std::thread::spawn(|| tools::deno(&|_| {}));
+                }
+                return Ok(i);
+            }
+            Ok(_) => {}
+            Err(e) => crate::util::log(&format!("yt-dlp, quick reading: {e}")),
+        }
+    }
+    match analyze_once(item, url, Route::Full) {
         Err(e) if formats_missing(&e) && !item.cookie_file.is_empty() => {
             let mut plain = item.clone();
             plain.cookie_file.clear();
-            analyze_once(&plain, url).map_err(|e2| if formats_missing(&e2) { e } else { e2 })
+            analyze_once(&plain, url, Route::Full).map_err(|e2| if formats_missing(&e2) { e } else { e2 })
         }
         other => other,
     }
 }
 
-fn analyze_once(item: &Item, url: &str) -> Result<Info, String> {
+fn analyze_once(item: &Item, url: &str, route: Route) -> Result<Info, String> {
     let exe = tools::ytdlp(&|_| {})?;
     let mut c = command(&exe);
-    c.args(base_args(item, url)).arg("-J").arg("--flat-playlist").arg("--").arg(url);
-    let out = run_with_timeout(c, Duration::from_secs(60))?;
+    c.args(base_args(item, url)).arg("-J").arg("--flat-playlist");
+    let mut limit = Duration::from_secs(60);
+    if route == Route::Quick {
+        // The plain links tell every quality and size: the streams' own lists aren't needed.
+        c.args(["--extractor-args", &format!("{QUICK_PLAYER};skip=hls,dash")]);
+        limit = Duration::from_secs(20);
+    }
+    c.arg("--").arg(url);
+    let out = run_with_timeout(c, limit)?;
     if !out.0 {
         return Err(clean_error(&out.2));
     }
@@ -272,7 +345,7 @@ fn plain_file_of(v: &serde_json::Value) -> Option<String> {
 
 /// Version 6's format choice: a height limit, MP4 first, separate audio merged in.
 pub fn format_for(url: &str, quality: &str) -> String {
-    let youtube = crate::settings::host_of(url).contains("youtube.") || url.contains("youtu.be");
+    let youtube = is_youtube(url);
     let height: Option<u32> = quality.trim_end_matches('p').parse().ok();
     match (youtube, height) {
         (true, None) => "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b".into(),
@@ -282,6 +355,43 @@ pub fn format_for(url: &str, quality: &str) -> String {
         (false, None) => "bv*+ba/b/bv*".into(),
         (false, Some(h)) => format!("bv*[height<=?{h}]+ba/b[height<=?{h}]/bv*+ba/b/bv*"),
     }
+}
+
+/// The quick way's formats: streams in pieces only, video and sound apart.
+fn quick_format(quality: &str) -> String {
+    match quality.trim_end_matches('p').parse::<u32>() {
+        Ok(h) => format!("bv*[height<={h}][protocol^=m3u8]+ba[protocol^=m3u8]"),
+        Err(_) => "bv*[protocol^=m3u8]+ba[protocol^=m3u8]".into(),
+    }
+}
+
+/// A stream partly here (yt-dlp keeps its place in a `.ytdl`): the quick way began it, and only
+/// that way carries on from it.
+fn stream_part_here(item: &Item) -> bool {
+    temp_files(item).iter().any(|f| f.extension().is_some_and(|e| e == "ytdl"))
+}
+
+fn download_from(req: &Request, url: &str, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) -> Result<PathBuf, String> {
+    if !is_youtube(url) {
+        return download_by(req, url, Route::Full, live, stop);
+    }
+    // Before the way is chosen: a stream that lost its place isn't one to carry on.
+    forget_broken_part(&req.item, live);
+    let routes = if stream_part_here(&req.item) { [Route::Quick, Route::Full] } else { [Route::Full, Route::Quick] };
+    by_routes(&routes, |route| {
+        if stopped(stop) {
+            return Err(super::STOPPED.into());
+        }
+        if route == Route::Quick {
+            let mut plain = req.clone();
+            plain.item = without_browser(&req.item);
+            return download_by(&plain, url, route, live, stop);
+        }
+        if let Err(e) = tools::deno(&|s| set(live, |l| l.stage = s.to_string())) {
+            crate::util::log(&format!("deno: {e}"));
+        }
+        download_by(req, url, route, live, stop)
+    })
 }
 
 pub fn download(req: &Request, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) -> Result<PathBuf, String> {
@@ -440,19 +550,23 @@ fn drop_broken_resume(item: &Item) -> bool {
     dropped
 }
 
-fn download_from(req: &Request, url: &str, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) -> Result<PathBuf, String> {
-    let item = &req.item;
-    let exe = tools::ytdlp(&|s| set(live, |l| l.stage = s.to_string()))?;
-    // Joining video and audio needs ffmpeg.
-    let _ = tools::ffmpeg(&|s| set(live, |l| l.stage = s.to_string()));
-    let audio = item.mode == "Audio";
-    let temp = TempDir::of(item);
+fn forget_broken_part(item: &Item, live: &Arc<Mutex<Live>>) {
     if drop_broken_resume(item) {
         set(live, |l| {
             l.downloaded = 0;
             l.stage = "The saved part was broken: starting again...".into();
         });
     }
+}
+
+fn download_by(req: &Request, url: &str, route: Route, live: &Arc<Mutex<Live>>, stop: &Arc<AtomicBool>) -> Result<PathBuf, String> {
+    let item = &req.item;
+    let exe = tools::ytdlp(&|s| set(live, |l| l.stage = s.to_string()))?;
+    // Joining video and audio needs ffmpeg.
+    let _ = tools::ffmpeg(&|s| set(live, |l| l.stage = s.to_string()));
+    let audio = item.mode == "Audio";
+    let temp = TempDir::of(item);
+    forget_broken_part(item, live);
     let stem = stem_of(item).replace('%', "%%");
     let mut c = command(&exe);
     c.args(base_args(item, url));
@@ -460,6 +574,9 @@ fn download_from(req: &Request, url: &str, live: &Arc<Mutex<Live>>, stop: &Arc<A
     // As many pieces at once as the site is known to take (gate.rs remembers it); a site that
     // says "too many requests" is waited for, longer each time, instead of giving up.
     let fragments = super::gate::limit(url).map_or(req.connections, |l| (l as u32).min(req.connections)).clamp(1, 16);
+    // YouTube cuts or leaves hanging one of many connections at once.
+    let quick = route == Route::Quick;
+    let fragments = if quick { fragments.min(QUICK_PIECES) } else { fragments };
     c.args(["--concurrent-fragments", &fragments.to_string()]);
     c.args(["--retries", "10", "--fragment-retries", "20"]);
     c.args(["--retry-sleep", "http:exp=2:60", "--retry-sleep", "fragment:exp=2:60"]);
@@ -472,14 +589,21 @@ fn download_from(req: &Request, url: &str, live: &Arc<Mutex<Live>>, stop: &Arc<A
     c.args(["-P", &item.folder.display().to_string()]);
     c.args(["-P", &format!("temp:{}", item.folder.join(".mdtemp").display())]);
     c.args(["-o", &format!("{stem}.%(ext)s")]);
+    if quick {
+        // H.264 where there is a choice at the same size: it plays everywhere.
+        c.args(["--extractor-args", QUICK_PLAYER, "-S", "res,fps,vcodec:h264"]);
+        // A piece left hanging is asked for again soon (the pieces are small).
+        c.args(["--socket-timeout", "10"]);
+    }
     if audio {
         let codec = match item.audio_format.as_str() {
             "m4a" | "flac" | "opus" | "wav" | "mp3" => item.audio_format.as_str(),
             _ => "mp3",
         };
-        c.args(["-f", "bestaudio/best", "-x", "--audio-format", codec, "--audio-quality", "0"]);
+        c.args(["-f", if quick { "ba[protocol^=m3u8]" } else { "bestaudio/best" }, "-x", "--audio-format", codec, "--audio-quality", "0"]);
     } else {
-        c.args(["-f", &format_for(url, &item.quality), "--merge-output-format", "mp4"]);
+        let format = if quick { quick_format(&item.quality) } else { format_for(url, &item.quality) };
+        c.args(["-f", &format, "--merge-output-format", "mp4"]);
     }
     c.arg("--").arg(url);
     c.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
@@ -714,6 +838,80 @@ mod tests {
         assert!(page_hiccup("Failed to parse JSON (caused by JSONDecodeError(\"Expecting value in '<HTML>'\"))"));
         assert!(page_hiccup("Unable to download JSON metadata: HTTP Error 502: Bad Gateway"));
         assert!(!page_hiccup("HTTP Error 404: Not Found"));
+    }
+
+    #[test]
+    fn a_refused_youtube_link_goes_the_other_way() {
+        let mut gone = Vec::new();
+        let r = by_routes(&[Route::Full, Route::Quick], |route| {
+            gone.push(route);
+            if route == Route::Full { Err("unable to download video data: HTTP Error 403: Forbidden".into()) } else { Ok(1) }
+        });
+        assert_eq!((r, gone), (Ok(1), vec![Route::Full, Route::Quick]));
+        // Stopped, or the connection: no other way.
+        for e in [super::super::STOPPED, STALLED, "Read timed out."] {
+            let mut n = 0;
+            let r: Result<(), String> = by_routes(&[Route::Full, Route::Quick], |_| {
+                n += 1;
+                Err(e.into())
+            });
+            assert_eq!((r, n), (Err(e.to_string()), 1));
+        }
+        // Both failed: the last way's reason is the one told.
+        let r: Result<(), String> = by_routes(&[Route::Full, Route::Quick], |route| Err(format!("{route:?}")));
+        assert_eq!(r, Err("Quick".into()));
+    }
+
+    #[test]
+    fn a_stream_part_is_resumed_the_way_it_began() {
+        let folder = std::env::temp_dir().join(format!("md-part-test-{}", std::process::id()));
+        let item = Item { folder: folder.clone(), name: "a.mp4".into(), ..Default::default() };
+        let temp = folder.join(".mdtemp");
+        std::fs::create_dir_all(&temp).unwrap();
+        std::fs::write(temp.join("a.f398.mp4.part"), b"x").unwrap();
+        let plain = stream_part_here(&item);
+        std::fs::write(temp.join("a.f232.mp4.ytdl"), b"x").unwrap();
+        let stream = stream_part_here(&item);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!((plain, stream), (false, true));
+    }
+
+    #[test]
+    fn the_quick_way_takes_streams_only() {
+        assert!(is_youtube("https://www.youtube.com/shorts/x") && is_youtube("https://youtu.be/x"));
+        assert!(!is_youtube("https://notyoutube.com/x") && !is_youtube("https://a.com/?u=youtu.be"));
+        assert_eq!(quick_format("720p"), "bv*[height<=720][protocol^=m3u8]+ba[protocol^=m3u8]");
+        assert_eq!(quick_format("Best available"), "bv*[protocol^=m3u8]+ba[protocol^=m3u8]");
+    }
+
+    /// Against YouTube itself: `cargo test live_youtube -- --ignored --nocapture`, with
+    /// MD_DATA_DIR at a folder for the tools, and MD_TEST_URLS (space between).
+    #[test]
+    #[ignore]
+    fn live_youtube() {
+        let folder = std::env::temp_dir().join(format!("md-live-{}", std::process::id()));
+        let _ = tools::ytdlp(&|_| {}).unwrap();
+        for url in std::env::var("MD_TEST_URLS").unwrap().split(' ') {
+            let t = Instant::now();
+            let info = analyze(&Item::default(), url).unwrap();
+            println!("{url}: read in {:.1} s, {:?}", t.elapsed().as_secs_f32(), info.heights);
+            for (mode, quality) in [("Video", "720p"), ("Video", "Best available"), ("Audio", "")] {
+                let name = format!("{} {mode} {quality}", crate::util::clean_filename(&info.title, "v"));
+                let item = Item { url: url.into(), folder: folder.clone(), name, mode: mode.into(), quality: quality.into(), ..Default::default() };
+                let req = Request { item, connections: 8 };
+                let t = Instant::now();
+                let r = download(&req, &Default::default(), &Default::default());
+                let size = r.as_ref().ok().and_then(|p| p.metadata().ok()).map(|m| m.len());
+                println!("  {mode} {quality}: {:.1} s, {size:?} {r:?}", t.elapsed().as_secs_f32());
+                assert!(r.is_ok());
+            }
+            // The second way too.
+            let item = Item { url: url.into(), folder: folder.clone(), name: "quick".into(), quality: "720p".into(), ..Default::default() };
+            let t = Instant::now();
+            let r = download_by(&Request { item, connections: 8 }, url, Route::Quick, &Default::default(), &Default::default());
+            println!("  second way: {:.1} s, {r:?}", t.elapsed().as_secs_f32());
+            assert!(r.is_ok() && tools::deno_here().is_some());
+        }
     }
 
     #[test]

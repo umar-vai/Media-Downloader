@@ -1,6 +1,7 @@
 //! The helper programs: yt-dlp (reads video sites) and ffmpeg (joins video and audio, records
 //! the screen). Kept in `<data>\tools`, where version 7.0 already put yt-dlp; fetched from
-//! their GitHub releases when missing, and yt-dlp kept up to date (sites change often).
+//! their GitHub releases when missing, and yt-dlp kept up to date (sites change often). deno,
+//! which yt-dlp solves YouTube's puzzles with, is fetched only when a video needs it.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -109,6 +110,13 @@ pub fn install_ytdlp(version: Option<String>) -> Result<PathBuf, String> {
     Ok(exe)
 }
 
+/// Fetch yt-dlp on a new computer before the first link needs it (in the background).
+pub fn prepare_ytdlp() {
+    if let Err(e) = ytdlp(&|_| {}) {
+        crate::util::log(&format!("yt-dlp couldn't be fetched yet: {e}"));
+    }
+}
+
 /// Check for a newer yt-dlp once a day (in the background).
 pub fn update_ytdlp_if_old() {
     let stamp = paths::tools_dir().join("yt-dlp-checked");
@@ -184,6 +192,48 @@ pub fn ffprobe() -> Option<PathBuf> {
     let f = ffmpeg_here()?;
     let p = f.with_file_name("ffprobe.exe");
     p.is_file().then_some(p)
+}
+
+// ---- deno -----------------------------------------------------------------------------------
+
+/// The JavaScript runtime yt-dlp looks for. Without one, some of the links YouTube gives are
+/// refused (HTTP 403).
+const DENO_ZIP: &str = "https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-pc-windows-msvc.zip";
+const DENO_SHA256: &str = "a450f28de01bcad49005eb4a1963883e871c19a0a1f642292882e5d079f3482d";
+
+pub fn deno_here() -> Option<PathBuf> {
+    let own = paths::tools_dir().join("deno").join("deno.exe");
+    if own.is_file() {
+        return Some(own);
+    }
+    which("deno.exe")
+}
+
+pub fn deno(status: &dyn Fn(&str)) -> Result<PathBuf, String> {
+    if let Some(p) = deno_here() {
+        return Ok(p);
+    }
+    let _guard = BUSY.lock();
+    if let Some(p) = deno_here() {
+        return Ok(p);
+    }
+    status("Getting deno for YouTube (once)...");
+    let zip = paths::tools_dir().join("deno.zip");
+    fetch(DENO_ZIP, &zip)?;
+    if sha256_file(&zip)? != DENO_SHA256 {
+        let _ = std::fs::remove_file(&zip);
+        return Err("The deno download didn't match its checksum".into());
+    }
+    // Unpacked aside and then moved, so a half-written program is never taken for the real one.
+    let new = paths::tools_dir().join("deno-new");
+    let _ = std::fs::remove_dir_all(&new);
+    std::fs::create_dir_all(&new).map_err(|e| e.to_string())?;
+    unzip(&zip, &new)?;
+    let _ = std::fs::remove_file(&zip);
+    let dir = paths::tools_dir().join("deno");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::rename(&new, &dir).map_err(|e| e.to_string())?;
+    deno_here().ok_or_else(|| "deno.exe was not in the download".into())
 }
 
 // ---- helpers --------------------------------------------------------------------------------
