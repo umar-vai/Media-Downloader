@@ -118,6 +118,7 @@ impl App {
         };
         // Helpers kept fresh in the background.
         std::thread::spawn(|| {
+            engine::tools::prepare_ytdlp();
             std::thread::sleep(Duration::from_secs(20));
             engine::tools::update_ytdlp_if_old();
         });
